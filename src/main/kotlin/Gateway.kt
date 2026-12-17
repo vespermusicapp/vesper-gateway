@@ -1,0 +1,98 @@
+import io.javalin.Javalin
+import io.javalin.websocket.WsContext
+import org.json.JSONObject
+import vesper.mcp.*
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+// All routing state belongs to this single socket generation.
+private class Tunnel {
+    private var phone: WsContext? = null
+    private val waiting = mutableMapOf<String, CompletableFuture<JSONObject>>()
+
+    @Synchronized fun attach(socket: WsContext) {
+        if (phone != null) return socket.session.close(1008, "Busy")
+        phone = socket
+        socket.send("ready")
+    }
+
+    @Synchronized fun detach(socket: WsContext) {
+        if (phone?.session !== socket.session) return
+        phone = null
+        waiting.values.forEach { it.cancel(false) }
+        waiting.clear()
+    }
+
+    @Synchronized fun receive(socket: WsContext, data: String) {
+        if (phone?.session !== socket.session) return
+        val reply = JSONObject(data)
+        waiting.remove(reply.getString("id"))?.complete(reply)
+    }
+
+    fun forward(request: Request): JSONObject? {
+        val id = UUID.randomUUID().toString()
+        val future = CompletableFuture<JSONObject>()
+        return try {
+            synchronized(this) {
+                val device = phone ?: return null
+                if (waiting.size >= 16) return null
+                waiting[id] = future
+                device.send(request.encode(id))
+            }
+            future.get(10, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            null
+        } finally {
+            synchronized(this) { waiting.remove(id) }
+        }
+    }
+}
+
+fun gateway(secret: String): Javalin {
+    require(secret.matches(Regex("[0-9a-f]{64}")))
+    val expected = "Bearer $secret".toByteArray()
+    val tunnel = Tunnel()
+    val app = Javalin.create { it.http.maxRequestSize = 32768L }
+    app.get("/health") { it.result("ok") }
+    app.ws("/device") { ws ->
+        ws.onConnect { socket ->
+            if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray()))
+                tunnel.attach(socket)
+            else socket.session.close(1008, "Unauthorized")
+        }
+        ws.onMessage { tunnel.receive(it, it.message()) }
+        ws.onClose { tunnel.detach(it) }
+        ws.onError { tunnel.detach(it) }
+    }
+    endpoints.forEach { (path, method) ->
+        val handler = io.javalin.http.Handler { ctx ->
+            ctx.header("Cache-Control", "no-store")
+            ctx.header("Referrer-Policy", "no-referrer")
+            ctx.header("X-Content-Type-Options", "nosniff")
+            ctx.header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+            val response = tunnel.forward(Request(method, path, ctx.queryString().orEmpty(),
+                ctx.body(), ctx.header("Authorization").orEmpty(), ctx.contentType().orEmpty(),
+                ctx.header("Origin").orEmpty()))
+            if (response == null) {
+                ctx.status(503)
+            } else {
+                val headers = response.getJSONObject("headers")
+                ctx.contentType(headers.optString("Content-Type", "application/json"))
+                for (name in listOf("Location", "WWW-Authenticate", "Allow")) {
+                    if (headers.has(name)) ctx.header(name, headers.getString(name))
+                }
+                ctx.status(response.getInt("status")).result(response.getString("body"))
+            }
+        }
+        if (method == "GET") app.get(path, handler) else app.post(path, handler)
+    }
+    app.get("/mcp") { it.status(405).header("Allow", "POST") }
+    return app
+}
+
+fun main() {
+    gateway(System.getenv("PAIRING_SECRET") ?: error("Set PAIRING_SECRET"))
+        .start(System.getenv("PORT")?.toInt() ?: 8080)
+}
