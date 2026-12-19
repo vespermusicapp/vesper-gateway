@@ -2,7 +2,7 @@ FROM eclipse-temurin:21-jdk AS build
 WORKDIR /src
 COPY gradlew .
 COPY gradle/wrapper gradle/wrapper
-COPY mcp-protocol mcp-protocol
+COPY app/src/main/java/in/nishantapps/vesper/integration/mcp/protocol/ app/src/main/java/in/nishantapps/vesper/integration/mcp/protocol/
 COPY mcp-gateway mcp-gateway
 RUN sh gradlew --no-daemon -p mcp-gateway installDist
 
