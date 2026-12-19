@@ -107,6 +107,26 @@ class DeviceTest {
         assertEquals(id, consent?.client)
     }
 
+    @Test fun clientCodeIsReadOnlyAndRevocable() {
+        val exported = checkNotNull(server.clientCode())
+        val access = checkNotNull(AccessCode.parse(exported))
+        assertEquals(AccessCode.Role.CLIENT, access.role)
+        assertEquals("https://example.org", access.origin)
+        assertNull(AccessCode.parse(exported.replace(".client.", ".admin.")))
+        assertEquals(200, call(access.credential, "now_playing").status)
+        assertEquals(200, call(access.credential, "up_next").status)
+        assertTrue(call(access.credential, "pause").body.contains("error"))
+        assertEquals(listOf("now_playing", "up_next"), calls)
+        val grant = server.authorizedClients().single()
+        assertNotNull(grant.lastUsed)
+        server.revokeClient(grant.id)
+        assertEquals(401, call(access.credential, "now_playing").status)
+        assertTrue(server.authorizedClients().isEmpty())
+        val expiring = checkNotNull(AccessCode.parse(checkNotNull(server.clientCode())))
+        time += 3600000
+        assertEquals(401, call(expiring.credential, "now_playing").status)
+    }
+
     @Test fun discoveryAndToolListing() {
         val meta = server.handle(Request("GET", "/.well-known/oauth-protected-resource/mcp"))
         assertEquals("https://example.org/mcp", JSONObject(meta.body).getString("resource"))

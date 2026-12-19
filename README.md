@@ -12,8 +12,20 @@ The public relay serves one paired device. It has no OAuth database or playback 
    as Dockerfile, one instance and `/health` as the process health check.
    The service reads `PORT` (default 8080). Require HTTPS with WebSocket upgrade
    support, and restrict direct access to the plaintext internal port.
-3. In Vesper open Settings → Integrations → MCP Connect. Enter the HTTPS origin
-   without a path and the pairing key. Leave the session connected.
+3. Generate the Admin code locally, using the deployed HTTPS origin and the
+   same pairing key configured in Render. The command prompts for the key
+   without echoing it. Treat the resulting code as a secret.
+
+   ```sh
+   python3 -c 'import base64,getpass,re; origin=input("HTTPS gateway origin: ").strip().rstrip("/"); key=getpass.getpass("Pairing key: "); assert re.fullmatch(r"[a-f0-9]{64}", key), "Expected a 64-character lowercase hex key"; host=base64.urlsafe_b64encode(origin.encode()).decode().rstrip("="); print(f"vesper-v1.admin.{host}.{key}")'
+   ```
+
+   Paste the Admin code in Vesper **Settings → MCP → Access code** and select
+   **Connect**. When the host is connected, use **Create Client code** to
+   share read-only access to the current track and upcoming queue. Paste that
+   code into the same field on a second Vesper phone. Client codes expire in
+   one hour and are scoped to the host that issued them. The host can revoke
+   individual grants under **Authorized clients**.
 4. Add `https://YOUR-HOST/mcp` as an OAuth connector in ChatGPT. The phone
    supports public client registration or client ID `vesper-chatgpt` with no
    client secret. Vesper supports the stable ChatGPT callback and ChatGPT

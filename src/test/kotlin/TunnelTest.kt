@@ -26,11 +26,14 @@ class TunnelTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString())
             assertEquals(503, post().statusCode())
             val ready = CompletableFuture<String>()
+            val heartbeat = CompletableFuture<String>()
             val device = DeviceServer("https://$host", {}) { "Now playing a test track" }
             val socket = http.newWebSocketBuilder().header("Authorization", "Bearer $key")
+                .header("X-Vesper-Heartbeat", "1")
                 .buildAsync(URI("ws://$host/device"), object : WebSocket.Listener {
                     override fun onText(ws: WebSocket, data: CharSequence, last: Boolean): CompletableFuture<*>? {
                         if (data.toString() == "ready") ready.complete("ready")
+                        else if (data.toString() == "ping") heartbeat.complete("ping")
                         else {
                             val msg = JSONObject(data.toString())
                             val reply = device.handle(Request.decode(msg))
@@ -88,6 +91,8 @@ class TunnelTest {
                 """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"now_playing"}}""", token)
             assertEquals(200, tool.statusCode())
             assertTrue(tool.body().contains("Now playing a test track"))
+            assertEquals("ping", heartbeat.get(35, TimeUnit.SECONDS))
+            assertEquals(200, get("/.well-known/oauth-authorization-server").statusCode())
             socket.abort()
         } finally {
             app.stop()

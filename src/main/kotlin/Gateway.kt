@@ -3,8 +3,10 @@ import io.javalin.websocket.WsContext
 import org.json.JSONObject
 import vesper.mcp.*
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 // All routing state belongs to this single socket generation.
@@ -13,9 +15,16 @@ private class Tunnel {
     private val waiting = mutableMapOf<String, CompletableFuture<JSONObject>>()
 
     @Synchronized fun attach(socket: WsContext) {
-        if (phone != null) return socket.session.close(1008, "Busy")
+        val previous = phone
         phone = socket
+        waiting.values.forEach { it.cancel(false) }
+        waiting.clear()
+        previous?.session?.close(1001, "Replaced")
         socket.send("ready")
+    }
+
+    @Synchronized fun ping() {
+        runCatching { phone?.takeIf { it.header("X-Vesper-Heartbeat") == "1" }?.send("ping") }
     }
 
     @Synchronized fun detach(socket: WsContext) {
@@ -54,13 +63,19 @@ fun gateway(secret: String): Javalin {
     require(secret.matches(Regex("[0-9a-f]{64}")))
     val expected = "Bearer $secret".toByteArray()
     val tunnel = Tunnel()
+    val heartbeat = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "mcp-heartbeat").apply { isDaemon = true }
+    }
+    heartbeat.scheduleAtFixedRate({ tunnel.ping() }, 25, 25, TimeUnit.SECONDS)
     val app = Javalin.create { it.http.maxRequestSize = 32768L }
+    app.events { it.serverStopping { heartbeat.shutdownNow() } }
     app.get("/health") { it.result("ok") }
     app.ws("/device") { ws ->
         ws.onConnect { socket ->
-            if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray()))
+            if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray())) {
+                if (socket.header("X-Vesper-Heartbeat") == "1") socket.session.idleTimeout = Duration.ZERO
                 tunnel.attach(socket)
-            else socket.session.close(1008, "Unauthorized")
+            } else socket.session.close(1008, "Unauthorized")
         }
         ws.onMessage { tunnel.receive(it, it.message()) }
         ws.onClose { tunnel.detach(it) }
