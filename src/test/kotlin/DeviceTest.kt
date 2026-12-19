@@ -50,7 +50,9 @@ class DeviceTest {
     @Test fun denyAndExpire() {
         val poll = begin()
         server.decide(false)
-        assertTrue(server.handle(poll).headers.getValue("Location").contains("access_denied"))
+        val denial = server.handle(poll).headers.getValue("Location")
+        assertTrue(denial.contains("access_denied"))
+        assertTrue(denial.contains("iss=https%3A%2F%2Fexample.org"))
         val expired = begin()
         time += 120001
         assertEquals(410, server.handle(expired).status)
@@ -87,6 +89,22 @@ class DeviceTest {
         assertEquals(1, visible.length())
         assertEquals("up_next", visible.getJSONObject(0).getString("name"))
         assertTrue(visible.getJSONObject(0).getJSONObject("annotations").getBoolean("readOnlyHint"))
+    }
+
+    @Test fun registrationSurvivesNewSession() {
+        val saved = mutableMapOf<String, Set<String>>()
+        val first = DeviceServer("https://example.org", {}, saveRegistration = { id, redirects ->
+            saved[id] = redirects
+        }) { error("No tool call expected") }
+        val callback = "https://chatgpt.com/connector/oauth/test"
+        val response = first.handle(Request("POST", "/register", type = "application/json",
+            body = """{"redirect_uris":["$callback"],"token_endpoint_auth_method":"none"}"""))
+        assertEquals(201, response.status)
+        val id = JSONObject(response.body).getString("client_id")
+        val second = DeviceServer("https://example.org", { consent = it }, registrations = saved) { "ok" }
+        val authorize = Request("GET", "/authorize", query.replace(client, "client_id=$id&redirect_uri=$callback"))
+        assertEquals(200, second.handle(authorize).status)
+        assertEquals(id, consent?.client)
     }
 
     @Test fun discoveryAndToolListing() {

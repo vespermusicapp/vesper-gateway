@@ -16,10 +16,10 @@ The public relay serves one paired device. It has no OAuth database or playback 
    without a path and the pairing key. Leave the session connected.
 4. Add `https://YOUR-HOST/mcp` as an OAuth connector in ChatGPT. The phone
    supports public client registration or client ID `vesper-chatgpt` with no
-   client secret. Only the exact callback
-   `https://chatgpt.com/connector_platform_oauth_redirect` is accepted.
-   Clients using other callbacks, confidential client authentication or refresh
-   tokens need additional support.
+   client secret. Vesper supports the stable ChatGPT callback and ChatGPT
+   callback-ID URLs. Authorization codes are bound to the exact redirect
+   URI registered and used by the client. Other callback origins,
+   confidential client authentication and refresh tokens are unsupported.
 5. Match the browser code in Vesper, review scopes, approve or deny and return
    to the browser. Requests expire after two minutes. Authorization codes last
    one minute and require S256 PKCE. Tokens expire after one hour.
@@ -41,13 +41,15 @@ rate limits to registration, authorization and WebSocket upgrades. The relay
 uses bounded in-flight requests and returns 503 while offline or after a timeout.
 Do not automatically retry playback commands after timeouts.
 
-The pairing key is entered for each connection. OAuth state, registrations and
-tokens live in phone memory. A user-started foreground service keeps MCP available after
-closing the activity. Enable notifications for the status and Disconnect button.
+Vesper saves public client IDs and callback URLs for each gateway on the phone
+so ChatGPT can reauthorize after a restart. The pairing key, grants, and tokens
+live in memory. Enter the pairing key again when starting a new session. A
+user-started foreground service keeps MCP available after closing the activity.
+Enable notifications for the status and Disconnect button.
 Temporary transport failures retry while the foreground session is active, with
 delays capped at 30 seconds. A newly available network can trigger a retry sooner.
 Existing grants keep their original expiry. Force-stop and process death clear
-the session. No credentials are saved to disk.
+the active session.
 Android can still restrict background network access. Google Play distribution
 requires review of the specialUse foreground service declaration.
 There is no SSE stream or multi-device routing.
