@@ -30,7 +30,7 @@ The public relay serves one paired device. It has no OAuth database or playback 
    and a `hasMore` flag. Existing tokens need fresh consent for this scope. Request
    `playback.control` for pause, resume, next and previous. Start a queue in Vesper first.
    Disconnect in Settings to revoke all grants. Reconnect and reauthorize after
-   disconnection, process death or a gateway restart.
+   manual disconnection or process death.
 
 ## Operating limits
 
@@ -42,8 +42,14 @@ uses bounded in-flight requests and returns 503 while offline or after a timeout
 Do not automatically retry playback commands after timeouts.
 
 The pairing key is entered for each connection. OAuth state, registrations and
-tokens live in phone memory. Android can suspend background work. There is no
-persistent service, automatic reconnection, SSE stream or multi-device routing.
+tokens live in phone memory. A user-started foreground service keeps MCP available after
+closing the activity. Enable notifications for the status and Disconnect button.
+Temporary transport failures retry up to eight times with delays capped at 30
+seconds. Existing grants keep their original expiry. Force-stop, process death
+or exhaustion of retries clears the session. No credentials are saved to disk.
+Android can still restrict background network access. Google Play distribution
+requires review of the specialUse foreground service declaration.
+There is no SSE stream or multi-device routing.
 The Android assistant switch controls the separate AppFunctions integration.
 
 ## Verification
