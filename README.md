@@ -44,9 +44,10 @@ Do not automatically retry playback commands after timeouts.
 The pairing key is entered for each connection. OAuth state, registrations and
 tokens live in phone memory. A user-started foreground service keeps MCP available after
 closing the activity. Enable notifications for the status and Disconnect button.
-Temporary transport failures retry up to eight times with delays capped at 30
-seconds. Existing grants keep their original expiry. Force-stop, process death
-or exhaustion of retries clears the session. No credentials are saved to disk.
+Temporary transport failures retry while the foreground session is active, with
+delays capped at 30 seconds. A newly available network can trigger a retry sooner.
+Existing grants keep their original expiry. Force-stop and process death clear
+the session. No credentials are saved to disk.
 Android can still restrict background network access. Google Play distribution
 requires review of the specialUse foreground service declaration.
 There is no SSE stream or multi-device routing.
