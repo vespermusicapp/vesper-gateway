@@ -72,6 +72,23 @@ class DeviceTest {
         assertEquals(listOf("pause"), calls)
     }
 
+    @Test fun queueRequiresSeparateConsent() {
+        fun token(scope: String) = JSONObject(exchange(code(scope)).body).getString("access_token")
+        val basic = token("playback.read%20playback.control")
+        assertTrue(call(basic, "up_next").body.contains("error"))
+        val queue = token("queue.read")
+        call(queue, "pause")
+        call(queue, "now_playing")
+        call(queue, "up_next")
+        assertEquals(listOf("up_next"), calls)
+        val request = Request("POST", "/mcp", type = "application/json", auth = "Bearer $queue",
+            body = json("jsonrpc" to "2.0", "id" to 1, "method" to "tools/list").toString())
+        val visible = JSONObject(server.handle(request).body).getJSONObject("result").getJSONArray("tools")
+        assertEquals(1, visible.length())
+        assertEquals("up_next", visible.getJSONObject(0).getString("name"))
+        assertTrue(visible.getJSONObject(0).getJSONObject("annotations").getBoolean("readOnlyHint"))
+    }
+
     @Test fun discoveryAndToolListing() {
         val meta = server.handle(Request("GET", "/.well-known/oauth-protected-resource/mcp"))
         assertEquals("https://example.org/mcp", JSONObject(meta.body).getString("resource"))

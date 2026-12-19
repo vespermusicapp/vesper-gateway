@@ -23,7 +23,11 @@ The public relay serves one paired device. It has no OAuth database or playback 
 5. Match the browser code in Vesper, review scopes, approve or deny and return
    to the browser. Requests expire after two minutes. Authorization codes last
    one minute and require S256 PKCE. Tokens expire after one hour.
-6. Ask for the current song with `playback.read` (default). Request
+6. Ask for the current song with `playback.read` (default), including
+   position and duration in milliseconds (null for unknown duration). To ask
+   “What’s up next?”, request `queue.read` and approve it on the phone. The
+   `up_next` tool returns up to 20 upcoming titles and artists in queue order
+   and a `hasMore` flag. Existing tokens need fresh consent for this scope. Request
    `playback.control` for pause, resume, next and previous. Start a queue in Vesper first.
    Disconnect in Settings to revoke all grants. Reconnect and reauthorize after
    disconnection, process death or a gateway restart.
