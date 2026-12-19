@@ -30,8 +30,10 @@ The public relay serves one paired device. It has no OAuth database or playback 
    supports public client registration or client ID `vesper-chatgpt` with no
    client secret. Vesper supports the stable ChatGPT callback and ChatGPT
    callback-ID URLs. Authorization codes are bound to the exact redirect
-   URI registered and used by the client. Other callback origins,
-   confidential client authentication and refresh tokens are unsupported.
+   URI registered and used by the client. Dynamic registration also accepts
+   HTTPS callbacks and HTTP loopback callbacks such as MCP Inspector's
+   local callback. Vesper shows the callback origin before granting access.
+   Confidential client authentication and refresh tokens are unsupported.
 5. Match the browser code in Vesper, review scopes, approve or deny and return
    to the browser. Requests expire after two minutes. Authorization codes last
    one minute and require S256 PKCE. Tokens expire after one hour.
@@ -44,6 +46,44 @@ The public relay serves one paired device. It has no OAuth database or playback 
    Disconnect in Settings to revoke all grants. Reconnect and reauthorize after
    manual disconnection or process death.
 
+## Approval screen
+
+When Vesper is open, it shows the consent dialog in the app. To see a
+consent popover over another app, open the host's MCP menu and allow
+**Display over other apps** for Vesper. The phone must be unlocked and
+Android must permit the launch. Otherwise, tap the MCP access notification
+to review the request in Vesper.
+
+The browser shows the verification code on a Liquid Glass-themed waiting
+page. Deploy the matching gateway and phone build together to load the
+stylesheet under the gateway's content security policy.
+
+## Library, queue and playlist tools
+
+Authorize the scopes you need when creating the OAuth session. Existing
+tokens retain their original grants until you reauthorize.
+
+| Scope | Tools |
+| --- | --- |
+| `playback.read`, `queue.read` | Now playing and upcoming tracks, including IDs |
+| `playback.control` | Resume, pause, next, previous, seek, play a track or playlist, and edit the upcoming queue |
+| `library.read` | Search tracks, list playlists, and inspect playlist tracks |
+| `playlist.write` | Create or rename local playlists, add tracks, remove tracks, and reorder them |
+| `playlist.cover` | Upload or remove local playlist covers |
+| `playlist.delete` | Delete a local playlist with explicit confirmation |
+
+Keep the Vesper activity available for search, playlist and queue editing.
+If Android destroys the activity, open the app again. Basic playback still
+uses the foreground MCP service. Client codes remain read-only for playback
+and the upcoming queue.
+
+For artwork, use `upload_playlist_cover` with the playlist ID and
+`image_base64`, a raw base64 string containing JPEG, PNG, or WebP image bytes.
+Resize and compress to **20 KiB or less** before encoding. Clients need
+access to the file bytes to supply them. The phone decodes and stores the
+cover locally. URL fetching and updating YouTube Music playlists are
+outside these tools.
+
 ## Operating limits
 
 Treat the gateway, TLS terminator and operator as trusted. They can read or replay
@@ -54,8 +94,10 @@ uses bounded in-flight requests and returns 503 while offline or after a timeout
 Do not automatically retry playback commands after timeouts.
 
 Vesper saves public client IDs and callback URLs for each gateway on the phone
-so ChatGPT can reauthorize after a restart. The pairing key, grants, and tokens
-live in memory. Enter the pairing key again when starting a new session. A
+so ChatGPT can reauthorize after a restart. Successful Admin and Client codes
+are saved encrypted outside Android backups. Use Reconnect after an app update
+or Forget saved code to remove the code. Issued OAuth grants and access tokens
+stay in memory. A
 user-started foreground service keeps MCP available after closing the activity.
 Enable notifications for the status and Disconnect button.
 Temporary transport failures retry while the foreground session is active, with

@@ -1,3 +1,4 @@
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -27,7 +28,7 @@ class TunnelTest {
             assertEquals(503, post().statusCode())
             val ready = CompletableFuture<String>()
             val heartbeat = CompletableFuture<String>()
-            val device = DeviceServer("https://$host", {}) { "Now playing a test track" }
+            val device = DeviceServer("https://$host", {}) { _, _ -> "Now playing a test track" }
             val socket = http.newWebSocketBuilder().header("Authorization", "Bearer $key")
                 .header("X-Vesper-Heartbeat", "1")
                 .buildAsync(URI("ws://$host/device"), object : WebSocket.Listener {
@@ -36,7 +37,7 @@ class TunnelTest {
                         else if (data.toString() == "ping") heartbeat.complete("ping")
                         else {
                             val msg = JSONObject(data.toString())
-                            val reply = device.handle(Request.decode(msg))
+                            val reply = runBlocking { device.handle(Request.decode(msg)) }
                             ws.sendText(reply.encode(msg.getString("id")), true)
                         }
                         ws.request(1)
@@ -58,34 +59,46 @@ class TunnelTest {
             fun register(vararg redirects: String) = send("/register", "application/json",
                 json("redirect_uris" to org.json.JSONArray(redirects.toList()),
                     "token_endpoint_auth_method" to "none").toString())
-            for (bad in listOf("https://chatgpt.com.example.org/connector/oauth/test",
-                "$callback?next=example.org", "$callback%2Fother", "$callback/other")) {
+            for (bad in listOf("http://example.org/callback", "javascript:alert(1)", "$callback#fragment",
+                "$callback?%63ode=existing", "https://user@example.org/callback")) {
                 val rejected = register(stable, bad)
                 assertEquals(400, rejected.statusCode())
                 assertEquals("invalid_redirect_uri", JSONObject(rejected.body()).getString("error"))
             }
-            val registration = register(stable, callback)
+            val inspector = "http://localhost:6274/oauth/callback?source=inspector"
+            assertEquals(201, register(stable, callback).statusCode())
+            val registration = register(stable, inspector)
             assertEquals(201, registration.statusCode())
             val client = JSONObject(registration.body()).getString("client_id")
             val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-            val authorize = "/authorize?client_id=$client&redirect_uri=$callback&response_type=code" +
+            val authorize = "/authorize?client_id=$client&redirect_uri=$inspector&response_type=code" +
                 "&state=test&code_challenge_method=S256&code_challenge=$challenge"
-            assertEquals(400, get(authorize.replace(callback, "$callback-unknown")).statusCode())
+            assertEquals(400, get(authorize.replace(inspector, "http://localhost:6275/oauth/callback")).statusCode())
+            assertEquals(400, get(authorize.replace("response_type=code", "response_type=token")).statusCode())
             val page = get(authorize)
             assertEquals(200, page.statusCode())
+            val stylesheet = page.body().substringAfter("<style>").substringBefore("</style>")
+            assertEquals(oauthPageCss, stylesheet)
+            val hash = java.util.Base64.getEncoder().encodeToString(
+                java.security.MessageDigest.getInstance("SHA-256").digest(stylesheet.toByteArray(Charsets.UTF_8))
+            )
+            assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow()
+                .contains("style-src 'sha256-$hash'"))
+            assertFalse(get("/.well-known/oauth-authorization-server").headers()
+                .firstValue("Content-Security-Policy").orElseThrow().contains("style-src"))
             val poll = "/decision?ticket=" + page.body().substringAfter("ticket=").substringBefore('"')
             device.decide(true)
             val redirect = get(poll).headers().firstValue("Location").orElseThrow()
-            assertEquals(callback, redirect.substringBefore('?'))
+            assertTrue(redirect.startsWith("$inspector&code="))
             assertTrue(redirect.contains("iss=" + java.net.URLEncoder.encode(issuer, "UTF-8")))
             val code = redirect.substringAfter("code=").substringBefore('&')
             val verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
             fun exchange(uri: String) = send("/token", "application/x-www-form-urlencoded",
                 "grant_type=authorization_code&client_id=$client&code=$code&code_verifier=$verifier&redirect_uri=$uri")
             assertEquals(400, exchange(stable).statusCode())
-            val reply = exchange(callback)
+            val reply = exchange(inspector)
             assertEquals(200, reply.statusCode())
-            assertEquals(400, exchange(callback).statusCode())
+            assertEquals(400, exchange(inspector).statusCode())
             val token = JSONObject(reply.body()).getString("access_token")
             val tool = send("/mcp", "application/json",
                 """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"now_playing"}}""", token)

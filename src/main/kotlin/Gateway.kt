@@ -4,6 +4,7 @@ import org.json.JSONObject
 import vesper.mcp.*
 import java.security.MessageDigest
 import java.time.Duration
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
@@ -67,6 +68,9 @@ fun gateway(secret: String): Javalin {
         Thread(r, "mcp-heartbeat").apply { isDaemon = true }
     }
     heartbeat.scheduleAtFixedRate({ tunnel.ping() }, 25, 25, TimeUnit.SECONDS)
+    val styleHash = Base64.getEncoder().encodeToString(
+        MessageDigest.getInstance("SHA-256").digest(oauthPageCss.toByteArray(Charsets.UTF_8))
+    )
     val app = Javalin.create { it.http.maxRequestSize = 32768L }
     app.events { it.serverStopping { heartbeat.shutdownNow() } }
     app.get("/health") { it.result("ok") }
@@ -94,7 +98,13 @@ fun gateway(secret: String): Javalin {
                 ctx.status(503)
             } else {
                 val headers = response.getJSONObject("headers")
-                ctx.contentType(headers.optString("Content-Type", "application/json"))
+                val contentType = headers.optString("Content-Type", "application/json")
+                ctx.contentType(contentType)
+                if (path in setOf("/authorize", "/decision") &&
+                    contentType.substringBefore(';') == "text/html") {
+                    ctx.header("Content-Security-Policy",
+                        "default-src 'none'; style-src 'sha256-$styleHash'; frame-ancestors 'none'; base-uri 'none'")
+                }
                 for (name in listOf("Location", "WWW-Authenticate", "Allow")) {
                     if (headers.has(name)) ctx.header(name, headers.getString(name))
                 }
