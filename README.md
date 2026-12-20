@@ -122,3 +122,13 @@ docker build -f mcp-gateway/Dockerfile -t vesper-gateway .
 The JVM tests compile the phone protocol as test sources only. The gateway
 distribution includes the wire format and relay only. Before exposing an
 instance, verify denial, expiry, disconnect and each scope on a real device.
+
+
+## Troubleshooting
+
+On Render, open the gateway service’s **Logs**. On Android, use `adb logcat -s VesperMcp`.
+After reproducing an error, match the `request id` on both sides. The gateway records
+tunnel attachment and closure, relay failures, HTTP status, and latency. Android
+records retry timing, the MCP operation, and HTTP, JSON-RPC, or tool error codes.
+A relay request with `detail=phone_offline` has no matching Android request.
+The logs omit access codes, tokens, URLs supplied by clients, and request or response payloads.
