@@ -154,6 +154,96 @@ class DeviceTest {
         assertEquals(listOf("create_playlist"), calls)
     }
 
+    private fun registerAssistant(vararg callbacks: String): String {
+        val request = Request("POST", "/register", type = "application/json", body = json(
+            "client_name" to "Example Assistant", "redirect_uris" to org.json.JSONArray(callbacks.toList()),
+            "token_endpoint_auth_method" to "none").toString())
+        val registration = handle(server, request)
+        assertEquals(201, registration.status)
+        return JSONObject(registration.body).getString("client_id")
+    }
+
+    @Test fun dynamicAssistantCanDiscoverItsAuthorizedTools() {
+        val origin = "https://assistant.example.org"
+        val callback = "$origin:443/oauth/callback"
+        val otherCallback = "https://second.example.org/oauth/callback"
+        val id = registerAssistant(callback, otherCallback)
+        val credentials = "client_id=$id&redirect_uri=$callback"
+        val page = handle(server, Request("GET", "/authorize", query.replace(client, credentials)))
+        assertEquals(200, page.status)
+        assertEquals("Example Assistant", consent?.clientName)
+        assertEquals("$origin:443", consent?.callbackOrigin)
+        val ticket = page.body.substringAfter("ticket=").substringBefore('"')
+        server.decide(true)
+        val redirect = handle(server, Request("GET", "/decision", "ticket=$ticket")).headers.getValue("Location")
+        assertTrue(redirect.startsWith("$callback?code="))
+        val authorizationCode = redirect.substringAfter("code=").substringBefore('&')
+        val tokenReply = handle(server, Request("POST", "/token", type = "application/x-www-form-urlencoded",
+            body = "$credentials&grant_type=authorization_code&code=$authorizationCode&code_verifier=" +
+                "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+        assertEquals(200, tokenReply.status)
+        val token = JSONObject(tokenReply.body).getString("access_token")
+        val list = Request("POST", "/mcp", type = "Application/JSON; charset=utf-8", auth = "bearer $token",
+            body = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}""", origin = origin)
+        val response = handle(server, list)
+        assertEquals(200, response.status)
+        val allowed = JSONObject(response.body).getJSONObject("result").getJSONArray("tools")
+        assertEquals(1, allowed.length())
+        assertEquals("now_playing", allowed.getJSONObject(0).getString("name"))
+        assertEquals(200, handle(server, list.copy(origin = "")).status)
+        assertEquals(403, handle(server, list.copy(origin = "https://second.example.org")).status)
+        assertEquals(403, handle(server, list.copy(origin = "$origin:8443")).status)
+        assertEquals(403, handle(server, list.copy(auth = "")).status)
+    }
+
+    @Test fun longAssistantStateIsReturnedIntact() {
+        val callback = "https://oauth-redirect.example.org/r/user_bound_custom-mcp-test"
+        val id = registerAssistant(callback)
+        fun authorize(state: String): Reply {
+            val query = this.query.replace(client, "client_id=$id&redirect_uri=$callback")
+                .replace("state=a%26b", "state=" + java.net.URLEncoder.encode(state, "UTF-8"))
+            return handle(server, Request("GET", "/authorize", query))
+        }
+        val oversized = authorize("+".repeat(1400))
+        assertEquals(400, oversized.status)
+        assertEquals("oauth_state_too_long", oversized.diagnostic)
+        assertNull(consent)
+
+        val original = "metadata_".repeat(180) + "+/=&%"
+        val page = authorize(original)
+        assertEquals(200, page.status)
+        val ticket = page.body.substringAfter("ticket=").substringBefore('"')
+        server.decide(true)
+        val redirect = handle(server, Request("GET", "/decision", "ticket=$ticket"))
+        assertEquals(302, redirect.status)
+        val location = redirect.headers.getValue("Location")
+        assertTrue(location.startsWith("$callback?code="))
+        val received = java.net.URLDecoder.decode(location.substringAfter("&state="), "UTF-8")
+        assertEquals(original, received)
+    }
+
+    @Test fun nativeAssistantCanSelectAnotherLoopbackPort() {
+        val registered = "http://127.0.0.1:9000/oauth/callback"
+        val callback = "http://127.0.0.1:9001/oauth/callback"
+        val id = registerAssistant(registered)
+        fun authorize(uri: String) = handle(server, Request("GET", "/authorize",
+            query.replace(client, "client_id=$id&redirect_uri=$uri")))
+        assertEquals(400, authorize("http://127.0.0.1:9001/other").status)
+        assertEquals(400, authorize("http://localhost:9001/oauth/callback").status)
+        val page = authorize(callback)
+        assertEquals(200, page.status)
+        val ticket = page.body.substringAfter("ticket=").substringBefore('"')
+        server.decide(true)
+        val redirect = handle(server, Request("GET", "/decision", "ticket=$ticket")).headers.getValue("Location")
+        assertTrue(redirect.startsWith("$callback?code="))
+        val authorizationCode = redirect.substringAfter("code=").substringBefore('&')
+        fun exchangeFor(uri: String) = handle(server, Request("POST", "/token", type = "application/x-www-form-urlencoded",
+            body = "client_id=$id&redirect_uri=$uri&grant_type=authorization_code&code=$authorizationCode&code_verifier=" +
+                "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+        assertEquals(400, exchangeFor(registered).status)
+        assertEquals(200, exchangeFor(callback).status)
+    }
+
     @Test fun discoveryAndToolListing() {
         val meta = handle(server, Request("GET", "/.well-known/oauth-protected-resource/mcp"))
         assertEquals("https://example.org/mcp", JSONObject(meta.body).getString("resource"))

@@ -21,19 +21,21 @@ The public relay serves one paired device. It has no OAuth database or playback 
    ```
 
    Paste the Admin code in Vesper **Settings → MCP → Access code** and select
-   **Connect**. When the host is connected, use **Create Client code** to
-   share read-only access to the current track and upcoming queue. Paste that
-   code into the same field on a second Vesper phone. Client codes expire in
-   one hour and are scoped to the host that issued them. The host can revoke
-   individual grants under **Authorized clients**.
-4. Add `https://YOUR-HOST/mcp` as an OAuth connector in ChatGPT. The phone
-   supports public client registration or client ID `vesper-chatgpt` with no
-   client secret. Vesper supports the stable ChatGPT callback and ChatGPT
-   callback-ID URLs. Authorization codes are bound to the exact redirect
-   URI registered and used by the client. Dynamic registration also accepts
-   HTTPS callbacks and HTTP loopback callbacks such as MCP Inspector's
-   local callback. Vesper shows the callback origin before granting access.
-   Confidential client authentication and refresh tokens are unsupported.
+   **Connect**. The host can revoke individual grants in **Settings → MCP**.
+   A valid Client code from another Vesper host can still be pasted into the
+   same field for read-only access to that host's current track and queue.
+4. Add `https://YOUR-HOST/mcp` as a remote MCP server in your assistant or
+   MCP client. Use Streamable HTTP and OAuth with Dynamic Client Registration
+   and S256 PKCE. Vesper accepts registered HTTPS callbacks and local HTTP
+   callbacks. Native clients that register a literal loopback address
+   (`127.0.0.1` or `[::1]`) can select a different port at authorization.
+   The authorization code is bound to the exact callback used for consent.
+   A client that sends an Origin header can use its approved callback origin
+   with its access token. ChatGPT can still use the built-in public client
+   ID `vesper-chatgpt` and its supported callbacks. A client that accepts a
+   manually entered public client ID can obtain one from `POST /register`.
+   Clients that require a client secret, a refresh token or the older HTTP+SSE
+   transport need a different configuration.
 5. Match the browser code in Vesper, review scopes, approve or deny and return
    to the browser. Requests expire after two minutes. Authorization codes last
    one minute and require S256 PKCE. Tokens expire after one hour.
@@ -49,8 +51,8 @@ The public relay serves one paired device. It has no OAuth database or playback 
 ## Approval screen
 
 When Vesper is open, it shows the consent dialog in the app. To see a
-consent popover over another app, open the host's MCP menu and allow
-**Display over other apps** for Vesper. The phone must be unlocked and
+consent popover over another app, allow **Display over other apps** during MCP
+setup or in Android's app settings. The phone must be unlocked and
 Android must permit the launch. Otherwise, tap the MCP access notification
 to review the request in Vesper.
 
@@ -95,11 +97,11 @@ Do not automatically retry playback commands after timeouts.
 
 Vesper saves public client IDs and callback URLs for each gateway on the phone
 so ChatGPT can reauthorize after a restart. Successful Admin and Client codes
-are saved encrypted outside Android backups. Use Reconnect after an app update
-or Forget saved code to remove the code. Issued OAuth grants and access tokens
-stay in memory. A
-user-started foreground service keeps MCP available after closing the activity.
-Enable notifications for the status and Disconnect button.
+are saved encrypted outside Android backups. A saved Admin connection resumes
+when Vesper opens unless the user disconnected it. Use **Forget saved code**
+to remove it. Issued OAuth grants and access tokens stay in memory.
+A foreground service keeps MCP available after closing the activity. Its quiet
+Android notification includes a **Disconnect** button.
 Temporary transport failures retry while the foreground session is active, with
 delays capped at 30 seconds. A newly available network can trigger a retry sooner.
 Existing grants keep their original expiry. Force-stop and process death clear
@@ -107,7 +109,6 @@ the active session.
 Android can still restrict background network access. Google Play distribution
 requires review of the specialUse foreground service declaration.
 There is no SSE stream or multi-device routing.
-The Android assistant switch controls the separate AppFunctions integration.
 
 ## Verification
 
