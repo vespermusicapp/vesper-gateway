@@ -1,111 +1,99 @@
-import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import vesper.mcp.*
+import vesper.mcp.Reply
+import vesper.mcp.Request
+import vesper.mcp.oauthPageCss
 import java.net.URI
-import java.net.http.*
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.net.http.WebSocket
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class TunnelTest {
-    @Test fun roundTrip() {
+    @Test fun forwardsRequestsAndPreservesResponses() {
         val key = "a".repeat(64)
         val app = gateway(key).start("127.0.0.1", 0)
         try {
             val host = "127.0.0.1:${app.port()}"
             val http = HttpClient.newHttpClient()
-            fun get(path: String) = http.send(HttpRequest.newBuilder(URI("http://$host$path")).build(),
-                HttpResponse.BodyHandlers.ofString())
-            fun send(path: String, type: String, body: String, token: String? = null): HttpResponse<String> {
-                val request = HttpRequest.newBuilder(URI("http://$host$path")).header("Content-Type", type)
-                token?.let { request.header("Authorization", "Bearer $it") }
-                return http.send(request.POST(HttpRequest.BodyPublishers.ofString(body)).build(),
-                    HttpResponse.BodyHandlers.ofString())
-            }
-            fun post() = http.send(HttpRequest.newBuilder(URI("http://$host/mcp"))
-                .POST(HttpRequest.BodyPublishers.ofString("{}")).build(), HttpResponse.BodyHandlers.ofString())
-            assertEquals(503, post().statusCode())
+            fun request(path: String) = HttpRequest.newBuilder(URI("http://$host$path"))
+            fun send(builder: HttpRequest.Builder) =
+                http.send(builder.build(), HttpResponse.BodyHandlers.ofString())
+            val call = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""
+            fun post() = request("/mcp")
+                .header("Content-Type", "application/json")
+                .header("Authorization", "Bearer test-token")
+                .header("Origin", "https://assistant.example")
+                .POST(HttpRequest.BodyPublishers.ofString(call))
+
+            assertEquals(200, send(request("/health")).statusCode())
+            assertEquals(503, send(post()).statusCode())
+            assertEquals(405, send(request("/mcp")).statusCode())
+
             val ready = CompletableFuture<String>()
             val heartbeat = CompletableFuture<String>()
-            val device = DeviceServer("https://$host", {}) { _, _ -> "Now playing a test track" }
+            val forwarded = LinkedBlockingQueue<Request>()
             val socket = http.newWebSocketBuilder().header("Authorization", "Bearer $key")
                 .header("X-Vesper-Heartbeat", "1")
                 .buildAsync(URI("ws://$host/device"), object : WebSocket.Listener {
+                    private val chunks = StringBuilder()
+
                     override fun onText(ws: WebSocket, data: CharSequence, last: Boolean): CompletableFuture<*>? {
-                        if (data.toString() == "ready") ready.complete("ready")
-                        else if (data.toString() == "ping") heartbeat.complete("ping")
-                        else {
-                            val msg = JSONObject(data.toString())
-                            val reply = runBlocking { device.handle(Request.decode(msg)) }
-                            ws.sendText(reply.encode(msg.getString("id")), true)
+                        chunks.append(data)
+                        if (last) {
+                            val text = chunks.toString()
+                            chunks.clear()
+                            when (text) {
+                                "ready" -> ready.complete(text)
+                                "ping" -> heartbeat.complete(text)
+                                else -> {
+                                    val frame = JSONObject(text)
+                                    val incoming = Request.decode(frame)
+                                    forwarded.add(incoming)
+                                    val reply = when (incoming.path) {
+                                        "/authorize" -> Reply(200, "<style>$oauthPageCss</style>",
+                                            mapOf("Content-Type" to "text/html; charset=utf-8"))
+                                        "/decision" -> Reply(302, headers = mapOf(
+                                            "Location" to "https://assistant.example/callback?code=fixture"))
+                                        "/mcp" -> Reply(200, """{"result":{"tools":[]}}""")
+                                        else -> Reply(401, headers = mapOf(
+                                            "WWW-Authenticate" to "Bearer resource_metadata=\"https://gateway.example/metadata\""))
+                                    }
+                                    ws.sendText(reply.encode(frame.getString("id")), true)
+                                }
+                            }
                         }
                         ws.request(1)
                         return null
                     }
                 }).join()
-            assertEquals("ready", ready.get(5, TimeUnit.SECONDS))
-            val response = post()
-            assertEquals(401, response.statusCode())
-            assertTrue(response.headers().firstValue("WWW-Authenticate").get().contains("oauth-protected-resource/mcp"))
-            val metadata = JSONObject(get("/.well-known/oauth-authorization-server").body())
-            val issuer = metadata.getString("issuer")
-            assertTrue(metadata.getBoolean("authorization_response_iss_parameter_supported"))
-            val resource = JSONObject(get("/.well-known/oauth-protected-resource/mcp").body())
-            assertEquals(issuer, resource.getJSONArray("authorization_servers").getString(0))
 
-            val stable = "https://chatgpt.com/connector_platform_oauth_redirect"
-            val callback = "https://chatgpt.com/connector/oauth/test_callback-1"
-            fun register(vararg redirects: String) = send("/register", "application/json",
-                json("redirect_uris" to org.json.JSONArray(redirects.toList()),
-                    "token_endpoint_auth_method" to "none").toString())
-            for (bad in listOf("http://example.org/callback", "javascript:alert(1)", "$callback#fragment",
-                "$callback?%63ode=existing", "https://user@example.org/callback")) {
-                val rejected = register(stable, bad)
-                assertEquals(400, rejected.statusCode())
-                assertEquals("invalid_redirect_uri", JSONObject(rejected.body()).getString("error"))
-            }
-            val inspector = "http://localhost:6274/oauth/callback?source=inspector"
-            assertEquals(201, register(stable, callback).statusCode())
-            val registration = register(stable, inspector)
-            assertEquals(201, registration.statusCode())
-            val client = JSONObject(registration.body()).getString("client_id")
-            val challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-            val authorize = "/authorize?client_id=$client&redirect_uri=$inspector&response_type=code" +
-                "&state=test&code_challenge_method=S256&code_challenge=$challenge"
-            assertEquals(400, get(authorize.replace(inspector, "http://localhost:6275/oauth/callback")).statusCode())
-            assertEquals(400, get(authorize.replace("response_type=code", "response_type=token")).statusCode())
-            val page = get(authorize)
+            assertEquals("ready", ready.get(5, TimeUnit.SECONDS))
+            val listed = send(post())
+            assertEquals(200, listed.statusCode())
+            assertEquals("""{"result":{"tools":[]}}""", listed.body())
+            assertEquals(Request("POST", "/mcp", body = call, auth = "Bearer test-token",
+                type = "application/json", origin = "https://assistant.example"), forwarded.poll())
+
+            val page = send(request("/authorize?state=a%26b"))
             assertEquals(200, page.statusCode())
-            val stylesheet = page.body().substringAfter("<style>").substringBefore("</style>")
-            assertEquals(oauthPageCss, stylesheet)
-            val hash = java.util.Base64.getEncoder().encodeToString(
-                java.security.MessageDigest.getInstance("SHA-256").digest(stylesheet.toByteArray(Charsets.UTF_8))
-            )
-            assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow()
-                .contains("style-src 'sha256-$hash'"))
-            assertFalse(get("/.well-known/oauth-authorization-server").headers()
-                .firstValue("Content-Security-Policy").orElseThrow().contains("style-src"))
-            val poll = "/decision?ticket=" + page.body().substringAfter("ticket=").substringBefore('"')
-            device.decide(true)
-            val redirect = get(poll).headers().firstValue("Location").orElseThrow()
-            assertTrue(redirect.startsWith("$inspector&code="))
-            assertTrue(redirect.contains("iss=" + java.net.URLEncoder.encode(issuer, "UTF-8")))
-            val code = redirect.substringAfter("code=").substringBefore('&')
-            val verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
-            fun exchange(uri: String) = send("/token", "application/x-www-form-urlencoded",
-                "grant_type=authorization_code&client_id=$client&code=$code&code_verifier=$verifier&redirect_uri=$uri")
-            assertEquals(400, exchange(stable).statusCode())
-            val reply = exchange(inspector)
-            assertEquals(200, reply.statusCode())
-            assertEquals(400, exchange(inspector).statusCode())
-            val token = JSONObject(reply.body()).getString("access_token")
-            val tool = send("/mcp", "application/json",
-                """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"now_playing"}}""", token)
-            assertEquals(200, tool.statusCode())
-            assertTrue(tool.body().contains("Now playing a test track"))
+            assertEquals("state=a%26b", forwarded.poll().query)
+            assertEquals("<style>$oauthPageCss</style>", page.body())
+            assertTrue(page.headers().firstValue("Content-Security-Policy").orElseThrow().contains("style-src 'sha256-"))
+
+            val redirect = send(request("/decision?ticket=fixture"))
+            assertEquals(302, redirect.statusCode())
+            assertEquals("https://assistant.example/callback?code=fixture",
+                redirect.headers().firstValue("Location").orElseThrow())
+
+            val challenge = send(request("/.well-known/oauth-protected-resource/mcp"))
+            assertEquals(401, challenge.statusCode())
+            assertTrue(challenge.headers().firstValue("WWW-Authenticate").orElseThrow().contains("resource_metadata"))
             assertEquals("ping", heartbeat.get(35, TimeUnit.SECONDS))
-            assertEquals(200, get("/.well-known/oauth-authorization-server").statusCode())
             socket.abort()
         } finally {
             app.stop()

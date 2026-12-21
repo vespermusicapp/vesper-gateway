@@ -1,4 +1,4 @@
-# MCP Connect (experimental)
+# Vesper Gateway
 
 Vesper runs OAuth and the JSON-only Streamable HTTP MCP server on the phone.
 The public relay serves one paired device. It has no OAuth database or playback API.
@@ -8,10 +8,13 @@ The public relay serves one paired device. It has no OAuth database or playback 
 1. Generate a unique key with `openssl rand -hex 32`. Store it as a private runtime
    environment variable named `PAIRING_SECRET`. Rotate it and restart the gateway
    if it leaks. Anyone holding this key can impersonate the phone when it is offline.
-2. On Render use the repository root as Docker context, `mcp-gateway/Dockerfile`
-   as Dockerfile, one instance and `/health` as the process health check.
+2. On Render connect this repository, use the repository root as the Docker
+   context, `./Dockerfile` as the Dockerfile, one instance, and `/health`
+   as the process health check.
    The service reads `PORT` (default 8080). Require HTTPS with WebSocket upgrade
    support, and restrict direct access to the plaintext internal port.
+   When migrating an existing Render service, switch its repository to this
+   one and keep its existing public URL and `PAIRING_SECRET`.
 3. Generate the Admin code locally, using the deployed HTTPS origin and the
    same pairing key configured in Render. The command prompts for the key
    without echoing it. Treat the resulting code as a secret.
@@ -110,20 +113,30 @@ Android can still restrict background network access. Google Play distribution
 requires review of the specialUse foreground service declaration.
 There is no SSE stream or multi-device routing.
 
-## Verification
+## Build and run
 
-From the repository root with JDK 21 run
+Use JDK 21 and the included Gradle wrapper.
 
 ```sh
-./gradlew -p mcp-gateway test installDist
-./gradlew :app:compileDebugKotlin
-docker build -f mcp-gateway/Dockerfile -t vesper-gateway .
+./gradlew test installDist
+./gradlew run
 ```
 
-The JVM tests compile the phone protocol as test sources only. The gateway
-distribution includes the wire format and relay only. Before exposing an
-instance, verify denial, expiry, disconnect and each scope on a real device.
+Set `PAIRING_SECRET` in your environment before running. It must contain 64
+lowercase hexadecimal characters. The HTTP port defaults to 8080 and can be
+overridden with `PORT`. A local `GET /health` should return HTTP 200 while
+the gateway is up. MCP itself returns HTTP 503 until the phone attaches.
 
+```sh
+docker build -t vesper-gateway .
+docker run --rm -p 127.0.0.1:8080:8080 --env PAIRING_SECRET vesper-gateway
+```
+
+The phone transport models and OAuth page stylesheet are vendored from the
+[Vesper app](https://github.com/vespermusicapp/vesper) so this repository can
+build on its own. Keep these files in sync when changing the tunnel format
+or the consent page styles. The gateway deliberately starts with no app
+source, OAuth token store, or music library.
 
 ## Troubleshooting
 
@@ -133,3 +146,7 @@ tunnel attachment and closure, relay failures, HTTP status, and latency. Android
 records retry timing, the MCP operation, and HTTP, JSON-RPC, or tool error codes.
 A relay request with `detail=phone_offline` has no matching Android request.
 The logs omit access codes, tokens, URLs supplied by clients, and request or response payloads.
+
+## License
+
+Vesper Gateway is licensed under [GPL-3.0-only](LICENSE). Dependencies retain their own licenses.
