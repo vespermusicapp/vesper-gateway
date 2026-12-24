@@ -23,10 +23,10 @@ The public relay serves one paired device. It has no OAuth database or playback 
    python3 -c 'import base64,getpass,re; origin=input("HTTPS gateway origin: ").strip().rstrip("/"); key=getpass.getpass("Pairing key: "); assert re.fullmatch(r"[a-f0-9]{64}", key), "Expected a 64-character lowercase hex key"; host=base64.urlsafe_b64encode(origin.encode()).decode().rstrip("="); print(f"vesper-v1.admin.{host}.{key}")'
    ```
 
-   Paste the Admin code in Vesper **Settings → MCP → Access code** and select
-   **Connect**. The host can revoke individual grants in **Settings → MCP**.
-   A valid Client code from another Vesper host can still be pasted into the
-   same field for read-only access to that host's current track and queue.
+   Sign in with the Admin code on the gateway's **/connect** website after
+   completing **Start setup** on the phone. The host can revoke individual
+   grants in **Settings → MCP**. Legacy Android builds used a pasted access-code
+   field; the new Android setup does not use it.
 4. Add `https://YOUR-HOST/mcp` as a remote MCP server in your assistant or
    MCP client. Use Streamable HTTP and OAuth with Dynamic Client Registration
    and S256 PKCE. Vesper accepts registered HTTPS callbacks and local HTTP
@@ -59,21 +59,31 @@ The page sends a short-lived challenge to Vesper on `127.0.0.1:8763`. Compare th
 eight-character code on both screens and approve in the app or its system overlay. Enable Display over other apps in Vesper's MCP settings for background prompts; enable notifications for the fallback. If loopback access
 fails, use **Open Vesper** or switch to the app and retry.
 
-The phone must already have the Admin code for this gateway saved in MCP
-settings. Sign in to the connection page using the same private Admin code
-(the Client code cannot sign in). Only one browser admin session is valid at a
-time, with an eight-hour lifetime; signing out or signing in again invalidates
-the previous session and its pending challenges. The session uses a Secure,
-HttpOnly, SameSite=Strict cookie, and the browser does not persist the Admin code
-itself. Browser pairing does not issue Admin codes or OAuth credentials,
-and each MCP client still requires independent consent. A successful pairing
-shows a stable, app-installation-scoped ID derived from the phone's P-256
-public key. The Android private key is non-exportable, and the ID changes on
-a clean reinstall/data reset. The gateway verifies a signed, single-use
-challenge authenticated using the existing Admin credential. The gateway never
-returns that credential to the browser. Pairing tickets expire in two minutes; their
-separate polling capability is never sent to localhost. They are held in
-bounded memory, not persisted across gateway restarts.
+First-time setup on Android: open **Settings → MCP → Start setup**, grant
+notifications and Display over other apps, and finish setup only after both
+permissions are verified. Then choose **Connect from browser**. The phone has
+no Admin or Client access-code input. Sign in to the browser page with the
+gateway's private Admin code (Client codes cannot sign in), and approve the
+matching request on the phone.
+
+Only one browser admin session is valid at a time, with an eight-hour lifetime;
+signing out or signing in again invalidates the previous session and its
+pending challenges. The session uses a Secure, HttpOnly, SameSite=Strict
+cookie; the page does not persist the Admin code. The phone submits a signed
+one-time challenge and receives a separate random device credential directly
+over HTTPS, never to the browser or the local port. The gateway allows one
+enrolled installation and one active tunnel. Enrolling another installation
+rotates the credential. A device credential cannot sign in as admin or grant
+OAuth permissions. Existing approved installations can reconnect while the
+gateway process remains alive. A gateway restart clears the enrollment, so
+repeat browser pairing without re-entering any code into Android.
+
+Each MCP client still requires independent consent. A successful pairing
+shows a stable, installation-scoped ID derived from the phone's P-256 public
+key. The private signing key is non-exportable and the installation ID changes
+on a clean reinstall or data reset. The short-lived pairing ticket expires
+after two minutes; its separate polling capability never goes to localhost.
+The Android device credential is stored encrypted outside Android backups.
 
 For verified Android App Links on the official domain, configure
 `VESPER_ANDROID_CERT_SHA256` in Render with the SHA-256 signing certificate
@@ -131,10 +141,11 @@ uses bounded in-flight requests and returns 503 while offline or after a timeout
 Do not automatically retry playback commands after timeouts.
 
 Vesper saves public client IDs and callback URLs for each gateway on the phone
-so ChatGPT can reauthorize after a restart. Successful Admin and Client codes
-are saved encrypted outside Android backups. A saved Admin connection resumes
-when Vesper opens unless the user disconnected it. Use **Forget saved code**
-to remove it. Issued OAuth grants and access tokens stay in memory.
+so ChatGPT can reauthorize after a restart. Only the private enrolled device
+credential is saved encrypted outside Android backups; older pasted codes
+are cleared during migration. A saved device connection can resume while
+its enrollment remains active unless the user disconnected it. Issued OAuth
+grants and access tokens stay in memory.
 A foreground service keeps MCP available after closing the activity. Its quiet
 Android notification includes a **Disconnect** button.
 Temporary transport failures retry while the foreground session is active, with
