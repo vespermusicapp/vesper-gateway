@@ -37,7 +37,7 @@ internal val pairingPage = """
     <output class="identity" id="identity"></output>
     <p>Vesper is connected. Each MCP client still needs separate authorization.</p>
   </section>
-  <p class="hint">Use the Admin code for this gateway, never a Client code. Keep it private. Vesper must already have the Admin code saved in Settings → MCP.</p>
+  <p class="hint">Sign in using the private Admin code for this gateway. On your phone, finish MCP setup in Vesper before connecting. The phone does not need an access code.</p>
 </main>
 </body>
 </html>

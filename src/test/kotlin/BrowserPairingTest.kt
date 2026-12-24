@@ -10,6 +10,9 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.WebSocket
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 
 class BrowserPairingTest {
     private val key = "a".repeat(64)
@@ -69,6 +72,19 @@ class BrowserPairingTest {
         assertFalse(session.valid(second))
     }
 
+    @Test fun singleDeviceEnrollmentRotatesCredentials() {
+        val device = DeviceEnrollment()
+        val first = device.issue("A".repeat(43))
+        assertTrue(device.authorized("Bearer $first", "A".repeat(43)))
+        assertFalse(device.authorized("Bearer $first", "B".repeat(43)))
+        assertEquals(first, device.issue("A".repeat(43)))
+        val second = device.issue("B".repeat(43))
+        assertNotEquals(first, second)
+        assertFalse(device.authorized("Bearer $first"))
+        assertTrue(device.authorized("Bearer $second"))
+        assertFalse(DeviceEnrollment().authorized("Bearer $second"))
+    }
+
     @Test fun httpRoutesNeverGiveBrowserAdminAccess() {
         val app = gateway(key).start("127.0.0.1",0)
         try {
@@ -108,12 +124,35 @@ class BrowserPairingTest {
             assertEquals(204,post("/connect/validate",JSONObject().put("challenge",challenge)).statusCode())
             assertEquals(403,post("/connect/complete",proof(challenge)).statusCode())
             assertEquals(403,post("/connect/complete",proof(challenge), PAIRING_ORIGIN,key).statusCode())
-            assertEquals(204,post("/connect/complete",proof(challenge),auth=key).statusCode())
+            assertEquals(403,post("/connect/enroll",proof(challenge),PAIRING_ORIGIN).statusCode())
+            assertEquals(409,post("/connect/enroll",proof("A".repeat(43))).statusCode())
+            val enrollment = post("/connect/enroll",proof(challenge))
+            assertEquals(200,enrollment.statusCode())
+            val deviceCredential = JSONObject(enrollment.body()).getString("credential")
+            assertTrue(deviceCredential.startsWith("vesper-device-v1."))
+            assertFalse(enrollment.body().contains(key))
+            assertEquals(401,post("/connect/login",JSONObject().put("code",deviceCredential),PAIRING_ORIGIN).statusCode())
+            assertEquals(200,post("/connect/enroll",proof(challenge)).statusCode())
+            val ready = CompletableFuture<String>()
+            val socket = client.newWebSocketBuilder().header("Authorization", "Bearer $deviceCredential")
+                .buildAsync(URI("ws://127.0.0.1:${app.port()}/device"), object : WebSocket.Listener {
+                    override fun onText(ws: WebSocket, data: CharSequence, last: Boolean): CompletableFuture<*>? {
+                        if (last) ready.complete(data.toString())
+                        ws.request(1)
+                        return null
+                    }
+                }).join()
+            try {
+                assertEquals("ready", ready.get(5, TimeUnit.SECONDS))
+                assertEquals(204,post("/connect/complete",proof(challenge),auth=deviceCredential).statusCode())
+            } finally { socket.abort() }
             assertEquals(401,post("/connect/status",status,PAIRING_ORIGIN).statusCode())
             val result = post("/connect/status",status,PAIRING_ORIGIN,cookie=cookie)
             assertEquals(200,result.statusCode())
             assertEquals(id,JSONObject(result.body()).getString("installationId"))
             assertFalse(result.body().contains(key))
+            assertFalse(result.body().contains(deviceCredential))
+            assertEquals(409,post("/connect/enroll",proof(challenge)).statusCode())
             assertEquals(409,post("/connect/complete",proof(challenge),auth=key).statusCode())
             val outstanding = JSONObject(post("/connect/challenge",JSONObject(),PAIRING_ORIGIN,cookie=cookie).body()).getString("challenge")
             val login2 = post("/connect/login",credentials,PAIRING_ORIGIN)

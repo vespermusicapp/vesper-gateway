@@ -109,10 +109,12 @@ fun gateway(secret: String): Javalin {
     val app = Javalin.create { it.http.maxRequestSize = 32768L }
     app.events { it.serverStopping { heartbeat.shutdownNow() } }
     app.get("/health") { it.result("ok") }
-    installBrowserPairingRoutes(app, secret)
+    val enrollment = DeviceEnrollment()
+    installBrowserPairingRoutes(app, secret, enrollment)
     app.ws("/device") { ws ->
         ws.onConnect { socket ->
-            if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray())) {
+            if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray()) ||
+                enrollment.authorized(socket.header("Authorization"))) {
                 if (socket.header("X-Vesper-Heartbeat") == "1") socket.session.idleTimeout = Duration.ZERO
                 tunnel.attach(socket)
             } else {
@@ -169,3 +171,4 @@ fun main() {
     gateway(System.getenv("PAIRING_SECRET") ?: error("Set PAIRING_SECRET"))
         .start(System.getenv("PORT")?.toInt() ?: 8080)
 }
+
