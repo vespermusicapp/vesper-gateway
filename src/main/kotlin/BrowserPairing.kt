@@ -27,19 +27,20 @@ internal fun signingPayload(challenge: String, id: String) =
 internal class PairingTickets(
     private val now: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
     private val lifetime: Long = 120_000L,
-    private val capacity: Int = 128
+    private val capacity: Int = 128,
+    private val ownerActive: (String) -> Boolean = { true }
 ) {
     internal data class Issued(val challenge: String, val pollToken: String, val expiresInMs: Long)
-    private data class Ticket(val pollToken: String, val expires: Long, var installationId: String? = null)
+    private data class Ticket(val pollToken: String, val expires: Long, val owner: String, var installationId: String? = null)
     private val tickets = mutableMapOf<String, Ticket>()
-    private fun prune() { tickets.entries.removeIf { it.value.expires <= now() } }
+    private fun prune() { tickets.entries.removeIf { it.value.expires <= now() || !ownerActive(it.value.owner) } }
 
-    @Synchronized fun issue(): Issued? {
+    @Synchronized fun issue(owner: String = ""): Issued? {
         prune()
-        if (tickets.size >= capacity) return null
+        if (!ownerActive(owner) || tickets.size >= capacity) return null
         val challenge = token()
         val pollToken = token()
-        tickets[challenge] = Ticket(pollToken, now() + lifetime)
+        tickets[challenge] = Ticket(pollToken, now() + lifetime, owner)
         return Issued(challenge, pollToken, lifetime)
     }
 
@@ -49,9 +50,9 @@ internal class PairingTickets(
         return ticket.installationId == null
     }
 
-    @Synchronized fun status(challenge: String, pollToken: String): JSONObject? {
+    @Synchronized fun status(challenge: String, pollToken: String, owner: String = ""): JSONObject? {
         prune()
-        val ticket = tickets[challenge]?.takeIf { same(it.pollToken, pollToken) } ?: return null
+        val ticket = tickets[challenge]?.takeIf { same(it.pollToken, pollToken) && same(it.owner, owner) } ?: return null
         return JSONObject().put("state", if (ticket.installationId == null) "pending" else "complete")
             .apply { ticket.installationId?.let { put("installationId", it) } }
     }
@@ -100,10 +101,45 @@ private fun Context.fields(vararg names: String): JSONObject? = runCatching {
     result
 }.getOrNull()
 
+private const val ADMIN_COOKIE = "__Host-vesper-admin"
+private const val ADMIN_SESSION_SECONDS = 28800L
+private fun adminCodeMatches(code: String, secret: String): Boolean {
+    val value = code.trim()
+    val candidate = if (value.matches(Regex("[0-9a-f]{64}"))) value else {
+        val parts = value.split('.')
+        if (parts.size != 4 || parts[0] != "vesper-v1" || parts[1] != "admin") return false
+        val origin = runCatching { String(Base64.getUrlDecoder().decode(parts[2]), Charsets.UTF_8) }.getOrNull()
+        if (origin != PAIRING_ORIGIN || !parts[3].matches(Regex("[0-9a-f]{64}"))) return false
+        parts[3]
+    }
+    return same(candidate, secret)
+}
+
+/** A single rotating, short-lived browser admin session, independent of the MCP client grants. */
+internal class BrowserAdminSession(
+    private val now: () -> Long = { TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
+    private val lifetime: Long = ADMIN_SESSION_SECONDS * 1000
+) {
+    private var active: String? = null
+    private var expires = 0L
+    @Synchronized fun issue(): String = token().also { active = it; expires = now() + lifetime }
+    @Synchronized fun valid(value: String): Boolean =
+        tokenPattern.matches(value) && now() < expires && active?.let { same(it, value) } == true
+    @Synchronized fun logout(value: String) {
+        if (valid(value)) { active = null; expires = 0L }
+    }
+}
+
 internal fun installBrowserPairingRoutes(app: Javalin, secret: String) {
-    val tickets = PairingTickets()
+    val admin = BrowserAdminSession()
+    val tickets = PairingTickets(ownerActive = admin::valid)
     val expected = "Bearer $secret"
     fun Context.browserOrigin() = header("Origin") == PAIRING_ORIGIN
+    fun Context.adminSession(): String? = cookie(ADMIN_COOKIE)?.takeIf(admin::valid)
+    fun Context.adminCookie(value: String, maxAge: Long) = header("Set-Cookie",
+        "$ADMIN_COOKIE=$value; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=$maxAge")
+    fun Context.adminResult(authenticated: Boolean) = contentType("application/json")
+        .result(JSONObject().put("authenticated", authenticated).toString())
 
     app.get("/connect") { ctx ->
         ctx.pairingHeaders()
@@ -136,10 +172,31 @@ internal fun installBrowserPairingRoutes(app: Javalin, secret: String) {
                 .put("package_name", "in.nishantapps.vesper")
                 .put("sha256_cert_fingerprints", JSONArray(fingerprints)))).toString())
     }
+    app.post("/connect/session") { ctx ->
+        ctx.pairingHeaders()
+        if (!ctx.browserOrigin()) { ctx.status(403); return@post }
+        ctx.adminResult(ctx.adminSession() != null)
+    }
+    app.post("/connect/login") { ctx ->
+        ctx.pairingHeaders()
+        if (!ctx.browserOrigin()) { ctx.status(403); return@post }
+        val body = ctx.fields("code") ?: run { ctx.status(400); return@post }
+        if (!adminCodeMatches(body.getString("code"), secret)) { ctx.status(401); return@post }
+        ctx.adminCookie(admin.issue(), ADMIN_SESSION_SECONDS)
+        ctx.adminResult(true)
+    }
+    app.post("/connect/logout") { ctx ->
+        ctx.pairingHeaders()
+        if (!ctx.browserOrigin()) { ctx.status(403); return@post }
+        ctx.adminSession()?.let(admin::logout)
+        ctx.adminCookie("", 0)
+        ctx.adminResult(false)
+    }
     app.post("/connect/challenge") { ctx ->
         ctx.pairingHeaders()
         if (!ctx.browserOrigin()) { ctx.status(403); return@post }
-        val ticket = tickets.issue() ?: run { ctx.status(429); return@post }
+        val owner = ctx.adminSession() ?: run { ctx.status(401); return@post }
+        val ticket = tickets.issue(owner) ?: run { ctx.status(429); return@post }
         ctx.contentType("application/json").result(JSONObject().put("challenge", ticket.challenge)
             .put("pollToken", ticket.pollToken).put("expiresInMs", ticket.expiresInMs)
             .put("code", browserCode(ticket.challenge)).toString())
@@ -153,18 +210,19 @@ internal fun installBrowserPairingRoutes(app: Javalin, secret: String) {
     app.post("/connect/status") { ctx ->
         ctx.pairingHeaders()
         if (!ctx.browserOrigin()) { ctx.status(403); return@post }
+        val owner = ctx.adminSession() ?: run { ctx.status(401); return@post }
         val body = ctx.fields("challenge", "pollToken") ?: run { ctx.status(400); return@post }
         val challenge = body.getString("challenge")
         val pollToken = body.getString("pollToken")
         if (!tokenPattern.matches(challenge) || !tokenPattern.matches(pollToken)) { ctx.status(404); return@post }
-        val status = tickets.status(challenge, pollToken)
+        val status = tickets.status(challenge, pollToken, owner)
         if (status == null) ctx.status(404)
         else ctx.contentType("application/json").result(status.toString())
     }
     app.post("/connect/complete") { ctx ->
         ctx.pairingHeaders()
         // Only a phone already authorized to host this gateway can complete a browser challenge.
-        // Browser visitors never receive the shared Admin credential.
+        // The gateway never returns the shared Admin credential to the browser.
         if (ctx.header("Origin") != null || !same(expected, ctx.header("Authorization").orEmpty())) {
             ctx.status(403); return@post
         }
@@ -174,3 +232,4 @@ internal fun installBrowserPairingRoutes(app: Javalin, secret: String) {
                 body.getString("publicKey"), body.getString("signature"))) 204 else 409)
     }
 }
+

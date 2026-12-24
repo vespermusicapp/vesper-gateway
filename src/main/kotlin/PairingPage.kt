@@ -12,24 +12,32 @@ internal val pairingPage = """
 <main>
   <div class="brand">vesper.</div>
   <h1>Connect your phone</h1>
-  <p>Pair this browser with the Vesper app on the same Android device.</p>
-  <button id="start">Connect Vesper</button>
+  <p>Only the gateway administrator can connect their Vesper device.</p>
+  <div id="login" hidden>
+    <label for="admin-code">Admin access code</label>
+    <input id="admin-code" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Enter Admin code">
+    <button id="sign-in">Sign in as admin</button>
+  </div>
+  <div id="admin" hidden>
+    <button id="start">Connect Vesper</button>
+    <button id="sign-out" class="secondary">Sign out</button>
+  </div>
   <section id="pairing" hidden>
     <p class="small">Match this code in Vesper</p>
     <output id="code"></output>
-    <p>Approve the request in the app. Your Admin access code stays on your phone.</p>
+    <p>Approve the request in the app. Approve only if you initiated this connection.</p>
     <div class="actions">
       <button id="retry" class="secondary">Retry local connection</button>
       <a id="open" class="secondary" href="/connect/app">Open Vesper</a>
     </div>
   </section>
-  <p id="status" role="status" aria-live="polite">Ready to connect.</p>
+  <p id="status" role="status" aria-live="polite">Checking admin session…</p>
   <section id="result" hidden>
     <p class="small">Installation ID</p>
     <output class="identity" id="identity"></output>
     <p>Vesper is connected. Each MCP client still needs separate authorization.</p>
   </section>
-  <p class="hint">First time? Connect the official gateway using your Admin code in Vesper Settings → MCP. Then return to this page.</p>
+  <p class="hint">Use the Admin code for this gateway, never a Client code. Keep it private. Vesper must already have the Admin code saved in Settings → MCP.</p>
 </main>
 </body>
 </html>
@@ -39,7 +47,7 @@ internal val pairingStyles = """
 :root{color-scheme:dark;font-family:system-ui,sans-serif;background:#0b0b0e;color:#f2f1f5}
 *{box-sizing:border-box}body{margin:0;padding:24px;min-height:100svh;display:grid;place-items:center;background:radial-gradient(ellipse at 15% 0%,#272934,#0b0b0e 62%)}
 main{width:min(100%,440px);padding:30px;border:1px solid #ffffff1a;border-radius:28px;background:#ffffff07}
-.brand{font-size:22px;font-weight:650;letter-spacing:-1px;margin-bottom:34px}h1{font-size:32px;line-height:1.1;letter-spacing:-1.2px;margin:0 0 12px}p{color:#bcbac5;line-height:1.55}button,a.secondary{cursor:pointer;font:inherit;border-radius:24px;border:1px solid #ffffff24;padding:12px 16px;text-align:center}button{background:#f1eff4;color:#13121a;font-weight:650;width:100%;margin-top:12px}button:disabled{opacity:.55;cursor:default}.secondary{background:#ffffff0b;color:#eee;text-decoration:none;display:block}.actions{display:grid;gap:8px}.actions button{margin:0}[hidden]{display:none!important}section{margin-top:24px;border-top:1px solid #ffffff18;padding-top:12px}.small{font-size:12px;text-transform:uppercase;letter-spacing:.08em}output{font-family:ui-monospace,monospace;font-size:28px;letter-spacing:3px}.identity{overflow-wrap:anywhere;font-size:15px;letter-spacing:0;display:block;color:#afdfbd}.hint{font-size:12px;margin-bottom:0}#status{color:#dfdbea}
+.brand{font-size:22px;font-weight:650;letter-spacing:-1px;margin-bottom:34px}h1{font-size:32px;line-height:1.1;letter-spacing:-1.2px;margin:0 0 12px}p{color:#bcbac5;line-height:1.55}button,a.secondary{cursor:pointer;font:inherit;border-radius:24px;border:1px solid #ffffff24;padding:12px 16px;text-align:center}button{background:#f1eff4;color:#13121a;font-weight:650;width:100%;margin-top:12px}button:disabled{opacity:.55;cursor:default}.secondary{background:#ffffff0b;color:#eee;text-decoration:none;display:block}.actions{display:grid;gap:8px}.actions button{margin:0}[hidden]{display:none!important}section{margin-top:24px;border-top:1px solid #ffffff18;padding-top:12px}.small{font-size:12px;text-transform:uppercase;letter-spacing:.08em}output{font-family:ui-monospace,monospace;font-size:28px;letter-spacing:3px}.identity{overflow-wrap:anywhere;font-size:15px;letter-spacing:0;display:block;color:#afdfbd}label{display:block;font-size:13px;color:#c5c3ce;margin:20px 0 7px}input{width:100%;padding:12px 14px;border:1px solid #ffffff30;border-radius:14px;background:#ffffff08;color:#f1f0f5;font:inherit}input:focus-visible{outline:2px solid #b3a7ef;outline-offset:2px}.hint{font-size:12px;margin-bottom:0}#status{color:#dfdbea}
 """.trimIndent()
 
 internal val pairingScript = """
@@ -53,9 +61,53 @@ function status(message) { ui("status").textContent = message; }
 async function post(path, data, signal) {
   const response = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify(data), cache:"no-store", credentials:"same-origin", signal});
-  if (!response.ok) throw new Error("Request failed: " + response.status);
+  if (!response.ok) {
+    const error = new Error("Request failed: " + response.status);
+    error.status = response.status;
+    throw error;
+  }
   return response.json();
 }
+function showAdmin(signedIn, message) {
+  ++generation;
+  clearTimeout(pollTimer);
+  current = null;
+  ui("login").hidden = signedIn;
+  ui("admin").hidden = !signedIn;
+  ui("pairing").hidden = true;
+  ui("result").hidden = true;
+  ui("identity").textContent = "";
+  ui("start").disabled = false;
+  status(message);
+}
+async function session() {
+  try {
+    const result = await post("/connect/session", {});
+    showAdmin(result.authenticated, result.authenticated ? "Ready to connect." : "Admin sign-in required.");
+  } catch (_) { showAdmin(false, "Unable to check session. Try signing in."); }
+}
+async function signIn() {
+  const code = ui("admin-code").value.trim();
+  ui("admin-code").value = "";
+  if (!code) { status("Enter the Admin access code."); return; }
+  ui("sign-in").disabled = true;
+  status("Checking Admin code…");
+  try {
+    await post("/connect/login", {code});
+    showAdmin(true, "Ready to connect.");
+  } catch (error) { status(error.status === 401 ? "Invalid Admin code." : "Sign-in unavailable. Try again."); }
+  finally { ui("sign-in").disabled = false; }
+}
+ui("sign-in").addEventListener("click", signIn);
+ui("admin-code").addEventListener("keydown", event => {
+  if (event.key === "Enter" && !ui("sign-in").disabled) signIn();
+});
+ui("sign-out").addEventListener("click", async () => {
+  ui("sign-out").disabled = true;
+  try { await post("/connect/logout", {}); showAdmin(false, "Signed out."); }
+  catch (_) { status("Could not sign out. Try again."); }
+  finally { ui("sign-out").disabled = false; }
+});
 async function localRequest() {
   const ticket = current;
   if (!ticket || localBusy) return;
@@ -71,7 +123,7 @@ async function localRequest() {
       targetAddressSpace:"loopback", signal:timer.signal, cache:"no-store"
     });
     if (response.status !== 202) throw new Error("Local pairing unavailable");
-    if (current === ticket) status("Request sent. Open Vesper and approve the matching code.");
+    if (current === ticket) status("Request sent. Approve the matching code in the Vesper popup.");
   } catch (_) {
     if (current === ticket) status("Local connection unavailable. Open Vesper using the link or switch to the app, then retry.");
   } finally {
@@ -103,7 +155,11 @@ async function poll(ticket, run) {
       status("Connected successfully.");
       return;
     }
-  } catch (_) {
+  } catch (error) {
+    if (run === generation && error.status === 401) {
+      showAdmin(false, "Admin session expired. Sign in again.");
+      return;
+    }
     // A brief gateway restart or network loss should not discard the current challenge.
   } finally { clearTimeout(timeout); }
   if (run === generation && current === ticket) pollTimer = setTimeout(() => poll(ticket,run), 1500);
@@ -128,12 +184,18 @@ ui("start").addEventListener("click", async () => {
     ui("pairing").hidden = false;
     poll(ticket,run);
     await localRequest();
-  } catch (_) {
+  } catch (error) {
     if (run === generation) {
+      if (error.status === 401) {
+        showAdmin(false, "Admin session expired. Sign in again.");
+        return;
+      }
       status("Could not start pairing. Try again.");
       ui("start").disabled = false;
     }
   } finally { clearTimeout(timeout); }
 });
 ui("retry").addEventListener("click", localRequest);
+session();
 """.trimIndent()
+
