@@ -109,6 +109,7 @@ fun gateway(secret: String): Javalin {
     val app = Javalin.create { it.http.maxRequestSize = 32768L }
     app.events { it.serverStopping { heartbeat.shutdownNow() } }
     app.get("/health") { it.result("ok") }
+    installBrowserPairingRoutes(app, secret)
     app.ws("/device") { ws ->
         ws.onConnect { socket ->
             if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray())) {

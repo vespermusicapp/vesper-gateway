@@ -51,6 +51,33 @@ The public relay serves one paired device. It has no OAuth database or playback 
    Disconnect in Settings to revoke all grants. Reconnect and reauthorize after
    manual disconnection or process death.
 
+## Browser pairing
+
+Open `https://vesper-mcp.onrender.com/connect` on the same Android phone as Vesper,
+select **Connect Vesper**, and allow browser loopback permission if prompted.
+The page sends a short-lived challenge to Vesper on `127.0.0.1:8763`. Compare the
+eight-character code on both screens and approve in the app. If loopback access
+fails, use **Open Vesper** or switch to the app and retry.
+
+The phone must already have the Admin code for this gateway saved in MCP
+settings. Browser pairing does not issue Admin codes or OAuth credentials,
+and each MCP client still requires independent consent. A successful pairing
+shows a stable, app-installation-scoped ID derived from the phone's P-256
+public key. The Android private key is non-exportable, and the ID changes on
+a clean reinstall/data reset. The gateway verifies a signed, single-use
+challenge authenticated using the existing Admin credential. No browser
+receives that credential. Pairing tickets expire in two minutes; their
+separate polling capability is never sent to localhost. They are held in
+bounded memory, not persisted across gateway restarts.
+
+For verified Android App Links on the official domain, configure
+`VESPER_ANDROID_CERT_SHA256` in Render with the SHA-256 signing certificate
+fingerprint (comma-separated fingerprints for authorized builds, if needed).
+The gateway publishes it at `/.well-known/assetlinks.json`. This is a public
+certificate fingerprint, not a private signing key. The normal access-code
+workflow and single-host MCP tunnel remain available. Deploy this gateway
+change and the matching Vesper Android build together.
+
 ## Approval screen
 
 When Vesper is open, it shows the consent dialog in the app. To see a
