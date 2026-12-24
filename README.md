@@ -54,19 +54,24 @@ The public relay serves one paired device. It has no OAuth database or playback 
 ## Browser pairing
 
 Open `https://vesper-mcp.onrender.com/connect` on the same Android phone as Vesper,
-select **Connect Vesper**, and allow browser loopback permission if prompted.
+sign in as admin, select **Connect Vesper**, and allow browser loopback permission if prompted.
 The page sends a short-lived challenge to Vesper on `127.0.0.1:8763`. Compare the
-eight-character code on both screens and approve in the app. If loopback access
+eight-character code on both screens and approve in the app or its system overlay. Enable Display over other apps in Vesper's MCP settings for background prompts; enable notifications for the fallback. If loopback access
 fails, use **Open Vesper** or switch to the app and retry.
 
 The phone must already have the Admin code for this gateway saved in MCP
-settings. Browser pairing does not issue Admin codes or OAuth credentials,
+settings. Sign in to the connection page using the same private Admin code
+(the Client code cannot sign in). Only one browser admin session is valid at a
+time, with an eight-hour lifetime; signing out or signing in again invalidates
+the previous session and its pending challenges. The session uses a Secure,
+HttpOnly, SameSite=Strict cookie, and the browser does not persist the Admin code
+itself. Browser pairing does not issue Admin codes or OAuth credentials,
 and each MCP client still requires independent consent. A successful pairing
 shows a stable, app-installation-scoped ID derived from the phone's P-256
 public key. The Android private key is non-exportable, and the ID changes on
 a clean reinstall/data reset. The gateway verifies a signed, single-use
-challenge authenticated using the existing Admin credential. No browser
-receives that credential. Pairing tickets expire in two minutes; their
+challenge authenticated using the existing Admin credential. The gateway never
+returns that credential to the browser. Pairing tickets expire in two minutes; their
 separate polling capability is never sent to localhost. They are held in
 bounded memory, not persisted across gateway restarts.
 
@@ -177,3 +182,4 @@ The logs omit access codes, tokens, URLs supplied by clients, and request or res
 ## License
 
 Vesper Gateway is licensed under [GPL-3.0-only](LICENSE). Dependencies retain their own licenses.
+
