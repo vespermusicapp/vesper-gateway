@@ -31,7 +31,7 @@ internal class PairingTickets(
     private val ownerActive: (String) -> Boolean = { true }
 ) {
     internal data class Issued(val challenge: String, val pollToken: String, val expiresInMs: Long)
-    private data class Ticket(val pollToken: String, val expires: Long, val owner: String, var installationId: String? = null)
+    private data class Ticket(val pollToken: String, val expires: Long, val owner: String, var installationId: String? = null, var enrolledId: String? = null)
     private val tickets = mutableMapOf<String, Ticket>()
     private fun prune() { tickets.entries.removeIf { it.value.expires <= now() || !ownerActive(it.value.owner) } }
 
@@ -57,9 +57,19 @@ internal class PairingTickets(
             .apply { ticket.installationId?.let { put("installationId", it) } }
     }
 
+    @Synchronized fun enroll(challenge: String, id: String, publicKey: String, signature: String): Boolean {
+        prune()
+        val ticket = tickets[challenge]?.takeIf { it.installationId == null } ?: return false
+        if (ticket.enrolledId != null && !same(ticket.enrolledId!!, id)) return false
+        if (!verifyProof(challenge, id, publicKey, signature)) return false
+        ticket.enrolledId = id
+        return true
+    }
+
     @Synchronized fun complete(challenge: String, id: String, publicKey: String, signature: String): Boolean {
         prune()
         val ticket = tickets[challenge]?.takeIf { it.installationId == null } ?: return false
+        if (ticket.enrolledId != null && !same(ticket.enrolledId!!, id)) return false
         if (!verifyProof(challenge, id, publicKey, signature)) return false
         ticket.installationId = id
         return true
@@ -130,7 +140,24 @@ internal class BrowserAdminSession(
     }
 }
 
-internal fun installBrowserPairingRoutes(app: Javalin, secret: String) {
+/** Only an admin-authorized pairing can issue the single device host credential.
+ * Credentials are independently random, never equal to the Admin secret, and survive
+ * a socket reconnect but not a gateway process restart. */
+internal class DeviceEnrollment {
+    private var id: String? = null
+    private var credential: String? = null
+    @Synchronized fun issue(installationId: String): String {
+        require(tokenPattern.matches(installationId))
+        if (id == installationId && credential != null) return credential!!
+        id = installationId
+        return ("vesper-device-v1." + token()).also { credential = it }
+    }
+    @Synchronized fun authorized(header: String?, installationId: String? = null): Boolean =
+        (installationId == null || id == installationId) &&
+            credential?.let { same("Bearer $it", header.orEmpty()) } == true
+}
+
+internal fun installBrowserPairingRoutes(app: Javalin, secret: String, enrollment: DeviceEnrollment) {
     val admin = BrowserAdminSession()
     val tickets = PairingTickets(ownerActive = admin::valid)
     val expected = "Bearer $secret"
@@ -219,15 +246,31 @@ internal fun installBrowserPairingRoutes(app: Javalin, secret: String) {
         if (status == null) ctx.status(404)
         else ctx.contentType("application/json").result(status.toString())
     }
+    app.post("/connect/enroll") { ctx ->
+        ctx.pairingHeaders()
+        // The browser never receives the device credential. A native client must
+        // present a proof for the short-lived challenge issued to the admin browser.
+        if (ctx.header("Origin") != null) { ctx.status(403); return@post }
+        val body = ctx.fields("challenge", "installationId", "publicKey", "signature")
+            ?: run { ctx.status(400); return@post }
+        val id = body.getString("installationId")
+        if (!tickets.enroll(body.getString("challenge"), id, body.getString("publicKey"), body.getString("signature"))) {
+            ctx.status(409); return@post
+        }
+        ctx.contentType("application/json").result(JSONObject()
+            .put("credential", enrollment.issue(id)).toString())
+    }
     app.post("/connect/complete") { ctx ->
         ctx.pairingHeaders()
         // Only a phone already authorized to host this gateway can complete a browser challenge.
         // The gateway never returns the shared Admin credential to the browser.
-        if (ctx.header("Origin") != null || !same(expected, ctx.header("Authorization").orEmpty())) {
-            ctx.status(403); return@post
-        }
+        if (ctx.header("Origin") != null) { ctx.status(403); return@post }
         val body = ctx.fields("challenge", "installationId", "publicKey", "signature")
             ?: run { ctx.status(400); return@post }
+        if (!same(expected, ctx.header("Authorization").orEmpty()) &&
+            !enrollment.authorized(ctx.header("Authorization"), body.getString("installationId"))) {
+            ctx.status(403); return@post
+        }
         ctx.status(if (tickets.complete(body.getString("challenge"), body.getString("installationId"),
                 body.getString("publicKey"), body.getString("signature"))) 204 else 409)
     }
