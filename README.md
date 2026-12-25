@@ -13,6 +13,8 @@ A lightweight, self-hosted MCP relay for Vesper on Android.
 
 [Android app](https://github.com/vespermusicapp/vesper) · [Setup](#getting-started) · [Self-hosting](#self-hosting) · [Issues](https://github.com/vespermusicapp/vesper-gateway/issues)
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fvespermusicapp%2Fvesper-gateway)
+
 </div>
 
 ## Overview
@@ -75,6 +77,10 @@ docker run --rm -p 127.0.0.1:8080:8080 --env PAIRING_SECRET --env GATEWAY_PASSWO
 Save the generated secret securely for subsequent runs. Put a TLS reverse proxy in front of the local port for remote access.
 
 ### Render
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2Fvespermusicapp%2Fvesper-gateway)
+
+Click the button to create a free Docker web service from the included Blueprint. Enter your own `PAIRING_SECRET` (64 lowercase hex characters) and `GATEWAY_PASSWORD` (at least 16 characters) when prompted. Review the service and confirm deployment. Free instances do not retain enrollment across restarts. Custom gateway domains require a matching Android build as described above.
 
 Connect this repository to a Docker web service, select `./Dockerfile`, configure `/health` as the health check and use a single instance. Set the required environment variables in the dashboard. To retain enrollment across restarts, mount a persistent disk and configure the enrollment file on it; this is optional and may require a paid plan.
 
