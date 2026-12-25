@@ -34,4 +34,3 @@ val endpoints = mapOf(
     "/authorize" to "GET", "/decision" to "GET",
     "/register" to "POST", "/token" to "POST", "/mcp" to "POST"
 )
-

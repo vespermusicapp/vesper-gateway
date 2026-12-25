@@ -28,4 +28,3 @@ val oauthPageCss = """
             letter-spacing: .12em; color: #fcf7f3; }
     .waiting { border-top: 1px solid #ffffff24; padding-top: 14px; font-size: 13px; }
 """.trimIndent()
-

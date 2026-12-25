@@ -12,3 +12,5 @@
 *.keystore
 /data
 vesper-enrollment.json
+
+.github

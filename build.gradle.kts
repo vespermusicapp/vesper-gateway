@@ -10,4 +10,3 @@ dependencies {
 }
 kotlin { jvmToolchain(21) }
 application { mainClass.set("GatewayKt") }
-
