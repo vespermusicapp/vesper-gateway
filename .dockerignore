@@ -1,0 +1,14 @@
+.git
+.gradle
+.kotlin
+**/build
+.idea
+.vscode
+.env
+.env.*
+*.key
+*.pem
+*.jks
+*.keystore
+/data
+vesper-enrollment.json
