@@ -1,97 +1,109 @@
+<div align="center">
+
 # Vesper Gateway
 
-Vesper runs OAuth and the JSON-only Streamable HTTP MCP server on the phone.
-The public relay serves one paired device. It has no OAuth database or playback API.
+**Connect your music to your AI assistant.**
 
-## Try it
+A lightweight, self-hosted MCP relay for Vesper on Android.
 
-1. Generate a unique key with `openssl rand -hex 32`. Store it as a private runtime
-   environment variable named `PAIRING_SECRET`. Rotate it and restart the gateway
-   if it leaks. Anyone holding this key can impersonate the phone when it is offline.
-2. On Render connect this repository, use the repository root as the Docker
-   context, `./Dockerfile` as the Dockerfile, one instance, and `/health`
-   as the process health check.
-   The service reads `PORT` (default 8080). Require HTTPS with WebSocket upgrade
-   support, and restrict direct access to the plaintext internal port.
-   When migrating an existing Render service, switch its repository to this
-   one and keep its existing public URL and `PAIRING_SECRET`.
-3. Generate the Admin code locally, using the deployed HTTPS origin and the
-   same pairing key configured in Render. The command prompts for the key
-   without echoing it. Treat the resulting code as a secret.
+[![Gateway CI](https://github.com/vespermusicapp/vesper-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/vespermusicapp/vesper-gateway/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+![Kotlin](https://img.shields.io/badge/Kotlin-JVM-7F52FF?logo=kotlin&logoColor=white)
+![Java](https://img.shields.io/badge/Java-21-ED8B00)
 
-   ```sh
-   python3 -c 'import base64,getpass,re; origin=input("HTTPS gateway origin: ").strip().rstrip("/"); key=getpass.getpass("Pairing key: "); assert re.fullmatch(r"[a-f0-9]{64}", key), "Expected a 64-character lowercase hex key"; host=base64.urlsafe_b64encode(origin.encode()).decode().rstrip("="); print(f"vesper-v1.admin.{host}.{key}")'
-   ```
+[Android app](https://github.com/vespermusicapp/vesper) · [Setup](#getting-started) · [Self-hosting](#self-hosting) · [Issues](https://github.com/vespermusicapp/vesper-gateway/issues)
 
-   Sign in with the Admin code on the gateway's **/connect** website after
-   completing **Start setup** on the phone. The host can revoke individual
-   grants in **Settings → MCP**. Legacy Android builds used a pasted access-code
-   field; the new Android setup does not use it.
-4. Add `https://YOUR-HOST/mcp` as a remote MCP server in your assistant or
-   MCP client. Use Streamable HTTP and OAuth with Dynamic Client Registration
-   and S256 PKCE. Vesper accepts registered HTTPS callbacks and local HTTP
-   callbacks. Native clients that register a literal loopback address
-   (`127.0.0.1` or `[::1]`) can select a different port at authorization.
-   The authorization code is bound to the exact callback used for consent.
-   A client that sends an Origin header can use its approved callback origin
-   with its access token. ChatGPT can still use the built-in public client
-   ID `vesper-chatgpt` and its supported callbacks. A client that accepts a
-   manually entered public client ID can obtain one from `POST /register`.
-   Clients that require a client secret or the older HTTP+SSE
-   transport need a different configuration.
-5. Match the browser code in Vesper, review scopes, approve or deny and return
-   to the browser. Requests expire after two minutes. Authorization codes last
-   one minute and require S256 PKCE. Access tokens expire after one hour; updated Android clients issue rotating refresh tokens with a fixed 30-day authorization lifetime.
-6. Ask for the current song with `playback.read` (default), including
-   position and duration in milliseconds (null for unknown duration). To ask
-   “What’s up next?”, request `queue.read` and approve it on the phone. The
-   `up_next` tool returns up to 20 upcoming titles and artists in queue order
-   and a `hasMore` flag. Existing tokens need fresh consent for this scope. Request
-   `playback.control` for pause, resume, next and previous. Start a queue in Vesper first.
-   Disconnect in Settings to revoke all grants. Reconnect and reauthorize after
-   manual disconnection or process death.
+</div>
 
-## Browser pairing
+## Overview
 
-Open `https://vesper-mcp.onrender.com/connect` on the same Android phone as Vesper,
-sign in as admin, select **Connect Vesper**, and allow browser loopback permission if prompted.
-The page sends a short-lived challenge to Vesper on `127.0.0.1:8763`. Compare the
-eight-character code on both screens and approve in the app or its system overlay. Enable Display over other apps in Vesper's MCP settings for background prompts; enable notifications for the fallback. If loopback access
-fails, use **Open Vesper** or switch to the app and retry.
+Vesper Gateway connects compatible Model Context Protocol (MCP) clients, including ChatGPT, to a paired Vesper Android installation. Ask about your music, manage playlists or control playback using permissions you approve on your phone.
 
-First-time setup on Android: open **Settings → MCP → Start setup**, grant
-notifications and Display over other apps, and finish setup only after both
-permissions are verified. Then choose **Connect from browser**. The phone has
-no Admin or Client access-code input. Sign in to the browser page with the
-gateway's private Admin code (Client codes cannot sign in), and approve the
-matching request on the phone.
+The gateway is a relay, not a music streaming server. Your phone owns the music library, playback engine and OAuth grants. The gateway operator is trusted and can observe relayed requests.
 
-Only one browser admin session is valid at a time, with an eight-hour lifetime;
-signing out or signing in again invalidates the previous session and its
-pending challenges. The session uses a Secure, HttpOnly, SameSite=Strict
-cookie; the page does not persist the Admin code. The phone submits a signed
-one-time challenge and receives a separate random device credential directly
-over HTTPS, never to the browser or the local port. The gateway allows one
-enrolled installation and one active tunnel. Enrolling another installation
-rotates the credential. A device credential cannot sign in as admin or grant
-OAuth permissions. Existing approved installations can reconnect while the
-gateway process remains alive. A gateway restart clears the enrollment, so
-repeat browser pairing without re-entering any code into Android.
+## Features
 
-Each MCP client still requires independent consent. A successful pairing
-shows a stable, installation-scoped ID derived from the phone's P-256 public
-key. The private signing key is non-exportable and the installation ID changes
-on a clean reinstall or data reset. The short-lived pairing ticket expires
-after two minutes; its separate polling capability never goes to localhost.
-The Android device credential is stored encrypted outside Android backups.
+- JSON-based Streamable HTTP MCP transport over HTTPS.
+- Android-owned OAuth authorization with dynamic client registration and S256 PKCE.
+- Code-free device reconnection using Android Keystore P-256 signatures and single-use challenges.
+- Optional persistent device enrollment across gateway restarts.
+- Rotating refresh tokens and fixed 30-day client authorization with the matching updated Android build.
+- Granular permissions and independent consent for each MCP client.
+- WebSocket relay, heartbeat, bounded requests and temporary offline responses.
+- Docker deployment and automated GitHub Actions verification.
 
-For verified Android App Links on the official domain, configure
-`VESPER_ANDROID_CERT_SHA256` in Render with the SHA-256 signing certificate
-fingerprint (comma-separated fingerprints for authorized builds, if needed).
-The gateway publishes it at `/.well-known/assetlinks.json`. This is a public
-certificate fingerprint, not a private signing key. The normal access-code
-workflow and single-host MCP tunnel remain available. Deploy this gateway
-change and the matching Vesper Android build together.
+## Architecture
+
+```mermaid
+flowchart LR
+    A[MCP client] <-->|HTTPS / OAuth / MCP| B[Vesper Gateway]
+    B <-->|Authenticated WebSocket| C[Vesper Android]
+    C --> D[Playback and library]
+    C --> E[OAuth grants and consent]
+```
+
+One gateway supports one enrolled installation and one active device tunnel. No audio is streamed through the gateway.
+
+## Getting started
+
+1. Deploy your own gateway using the instructions below. The official Vesper gateway is a private-use instance, not a shared public relay.
+2. In Vesper, open **Settings → MCP → Start setup** and grant the requested notification and overlay permissions.
+3. Open your gateway's `/connect` page, sign in as its administrator, and select **Connect Vesper**. Approve the matching pairing request on the phone.
+4. Add `https://YOUR-HOST/mcp` to your compatible MCP client using Streamable HTTP and OAuth.
+5. Review the requested scopes on your phone and approve only those you want to grant.
+
+The Android app does not require a pasted administrator access code. First-time enrollment still requires administrator authorization in the browser. Previously enrolled devices can authenticate automatically.
+
+**Compatibility:** the current Android pairing implementation uses `https://vesper-mcp.onrender.com` as its trusted origin. For a different self-hosted domain, configure the matching Android and gateway pairing origin and rebuild both. Client support for refresh tokens varies.
+
+## Self-hosting
+
+### Requirements
+
+JDK 21 or Docker, an HTTPS endpoint supporting WebSocket upgrades, and a matching Vesper Android build.
+
+### Docker
+
+```bash
+docker build -t vesper-gateway .
+export PAIRING_SECRET="$(openssl rand -hex 32)"
+docker run --rm -p 127.0.0.1:8080:8080 --env PAIRING_SECRET vesper-gateway
+```
+
+Save the generated secret securely for subsequent runs. Put a TLS reverse proxy in front of the local port for remote access.
+
+### Render
+
+Connect this repository to a Docker web service, select `./Dockerfile`, configure `/health` as the health check and use a single instance. Set the required environment variables in the dashboard. To retain enrollment across restarts, mount a persistent disk and configure the enrollment file on it; this is optional and may require a paid plan.
+
+### Configuration
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PAIRING_SECRET` | Yes | Private 64-character lowercase hexadecimal administrator secret |
+| `PORT` | No | HTTP port, defaults to `8080` |
+| `VESPER_ENROLLMENT_FILE` | No | Persistent identity file, e.g. `/var/data/vesper-enrollment.json` |
+| `VESPER_ANDROID_CERT_SHA256` | No | Public signing certificate fingerprints for Android App Links |
+
+Never commit actual secrets. See [`.env.example`](.env.example). Ensure the container's non-root user can write to the enrollment directory.
+
+### Administrator sign-in
+
+Use the private pairing secret on `/connect`. The browser admin session lasts eight hours and is separate from client authorization. The phone receives its own random device credential directly over HTTPS. The admin secret must never be distributed to MCP clients.
+
+## Authentication and session lifetime
+
+| Item | Lifetime / behavior |
+| --- | --- |
+| Browser admin session | 8 hours |
+| Initial pairing challenge | 2 minutes |
+| Device authentication challenge | 60 seconds, single use |
+| OAuth authorization code | 1 minute |
+| OAuth access token | Up to 1 hour |
+| OAuth refresh authorization | Fixed 30 days with updated Android build |
+| Phone offline | HTTP 503 with Retry-After; not an authorization failure |
+
+Disconnecting the transport does not intentionally revoke client grants in the updated app. Explicit revocation remains available in Android settings. Refresh requests still require the phone online. Gateway restarts require re-enrollment unless persistent identity storage is configured; with it, the enrolled phone can obtain a new device credential using its signing key. Existing installations may need one initial pairing after migration.
 
 ## Approval screen
 
@@ -121,8 +133,7 @@ tokens retain their original grants until you reauthorize.
 
 Keep the Vesper activity available for search, playlist and queue editing.
 If Android destroys the activity, open the app again. Basic playback still
-uses the foreground MCP service. Client codes remain read-only for playback
-and the upcoming queue.
+uses the foreground MCP service. Legacy client codes remain read-only for playback and the upcoming queue.
 
 For artwork, use `upload_playlist_cover` with the playlist ID and
 `image_base64`, a raw base64 string containing JPEG, PNG, or WebP image bytes.
@@ -131,74 +142,51 @@ access to the file bytes to supply them. The phone decodes and stores the
 cover locally. URL fetching and updating YouTube Music playlists are
 outside these tools.
 
-## Operating limits
+## API routes
 
-Treat the gateway, TLS terminator and operator as trusted. They can read or replay
-bearer tokens, change responses and observe track metadata. Disable access logs,
-query string logging, body tracing and header capture at every layer. Apply edge
-rate limits to registration, authorization and WebSocket upgrades. The relay
-uses bounded in-flight requests and returns 503 while offline or after a timeout.
-Do not automatically retry playback commands after timeouts.
+| Route | Purpose |
+| --- | --- |
+| `/health` | Process health check |
+| `/connect` | Administrator pairing page |
+| `/connect/device/challenge` | Request a device authentication challenge |
+| `/connect/device/authenticate` | Verify signed device proof |
+| `/device` | Authenticated WebSocket tunnel |
+| `/mcp` | MCP Streamable HTTP endpoint |
+| `/authorize`, `/token`, `/register` | Relayed OAuth endpoints |
 
-Vesper saves public client IDs and callback URLs for each gateway on the phone
-so ChatGPT can reauthorize after a restart. Only the private enrolled device
-credential is saved encrypted outside Android backups; older pasted codes
-are cleared during migration. A saved device connection can resume while
-its enrollment remains active unless the user disconnected it. Issued OAuth
-grants and access tokens stay in memory.
-A foreground service keeps MCP available after closing the activity. Its quiet
-Android notification includes a **Disconnect** button.
-Temporary transport failures retry while the foreground session is active, with
-delays capped at 30 seconds. A newly available network can trigger a retry sooner.
-Existing grants keep their original expiry. Force-stop and process death clear
-the active session.
-Android can still restrict background network access. Google Play distribution
-requires review of the specialUse foreground service declaration.
-There is no SSE stream or multi-device routing.
+## Security and limitations
 
-## Build and run
+- Trust the gateway operator and TLS terminator: they can observe or replay relayed bearer tokens. Avoid logging headers, bodies and query strings.
+- Keep administrator secrets private, restrict direct HTTP access and apply edge rate limits.
+- New installations require explicit enrollment. Unknown device identities are rejected.
+- A powered-off or disconnected phone cannot execute tools or refresh OAuth tokens. Clients may handle temporary failures differently.
+- No multi-device routing or legacy HTTP+SSE transport. Do not blindly retry playback commands after a timeout.
+- Android background restrictions may interrupt the tunnel. Use the app's foreground service where supported.
 
-Use JDK 21 and the included Gradle wrapper.
+## Development
 
-```sh
+```bash
+git clone https://github.com/vespermusicapp/vesper-gateway.git
+cd vesper-gateway
 ./gradlew test installDist
-./gradlew run
 ```
 
-Set `PAIRING_SECRET` in your environment before running. It must contain 64
-lowercase hexadecimal characters. The HTTP port defaults to 8080 and can be
-overridden with `PORT`. A local `GET /health` should return HTTP 200 while
-the gateway is up. MCP itself returns HTTP 503 until the phone attaches.
-
-```sh
-docker build -t vesper-gateway .
-docker run --rm -p 127.0.0.1:8080:8080 --env PAIRING_SECRET vesper-gateway
-```
-
-The phone transport models and OAuth page stylesheet are vendored from the
-[Vesper app](https://github.com/vespermusicapp/vesper) so this repository can
-build on its own. Keep these files in sync when changing the tunnel format
-or the consent page styles. The gateway deliberately starts with no app
-source, OAuth token store, or music library.
+Set `PAIRING_SECRET` before running `./gradlew run`. Check `http://localhost:8080/health` for process health. Keep vendored protocol models and OAuth page styles synchronized with the Android app.
 
 ## Troubleshooting
 
-On Render, open the gateway service’s **Logs**. On Android, use `adb logcat -s VesperMcp`.
-After reproducing an error, match the `request id` on both sides. The gateway records
-tunnel attachment and closure, relay failures, HTTP status, and latency. Android
-records retry timing, the MCP operation, and HTTP, JSON-RPC, or tool error codes.
-A relay request with `detail=phone_offline` has no matching Android request.
-The logs omit access codes, tokens, URLs supplied by clients, and request or response payloads.
+Check the gateway logs and `adb logcat -s VesperMcp`. Match request IDs across the two processes. `detail=phone_offline` means there is no attached phone; it does not mean the OAuth grant has been revoked. Verify the trusted pairing origin, signing certificate fingerprints, and persistent storage permissions if reconnection fails.
+
+## Contributing
+
+Open an issue or pull request with a description of the change and relevant test results. Never include access tokens, administrator secrets or personal playback data in reports.
 
 ## License
 
-Vesper Gateway is licensed under [GPL-3.0-only](LICENSE). Dependencies retain their own licenses.
+Licensed under [GPL-3.0-only](LICENSE). Dependencies retain their respective licenses.
 
+---
 
-## Persistent device enrollment
-
-Set `VESPER_ENROLLMENT_FILE` to a file on a persistent volume (for example `/var/data/vesper-enrollment.json`). Without this setting enrollment is in memory only. Existing installations may need one initial pairing after migration. Offline MCP requests return HTTP 503 with Retry-After; refresh requests still require the phone online.
-
-## Local build
-
-Run `./gradlew test installDist` with JDK 21. Configure runtime secrets through environment variables, never in Git.
+<div align="center">
+Part of the <a href="https://github.com/vespermusicapp">Vesper</a> project.
+</div>
