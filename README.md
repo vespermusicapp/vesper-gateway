@@ -67,7 +67,9 @@ JDK 21 or Docker, an HTTPS endpoint supporting WebSocket upgrades, and a matchin
 ```bash
 docker build -t vesper-gateway .
 export PAIRING_SECRET="$(openssl rand -hex 32)"
-docker run --rm -p 127.0.0.1:8080:8080 --env PAIRING_SECRET vesper-gateway
+read -rs -p "Gateway password: " GATEWAY_PASSWORD; echo
+export GATEWAY_PASSWORD
+docker run --rm -p 127.0.0.1:8080:8080 --env PAIRING_SECRET --env GATEWAY_PASSWORD vesper-gateway
 ```
 
 Save the generated secret securely for subsequent runs. Put a TLS reverse proxy in front of the local port for remote access.
@@ -81,15 +83,16 @@ Connect this repository to a Docker web service, select `./Dockerfile`, configur
 | Variable | Required | Description |
 | --- | --- | --- |
 | `PAIRING_SECRET` | Yes | Private 64-character lowercase hexadecimal administrator secret |
+| `GATEWAY_PASSWORD` | Yes | Distinct strong browser enrollment password, 16–512 characters |
 | `PORT` | No | HTTP port, defaults to `8080` |
 | `VESPER_ENROLLMENT_FILE` | No | Persistent identity file, e.g. `/var/data/vesper-enrollment.json` |
-| `VESPER_ANDROID_CERT_SHA256` | No | Public signing certificate fingerprints for Android App Links |
+| `VESPER_ANDROID_CERT_SHA256` | No | Defaults to the official universal Vesper signing certificate; override with comma-separated public fingerprints for custom builds |
 
 Never commit actual secrets. See [`.env.example`](.env.example). Ensure the container's non-root user can write to the enrollment directory.
 
 ### Administrator sign-in
 
-Use the private pairing secret on `/connect`. The browser admin session lasts eight hours and is separate from client authorization. The phone receives its own random device credential directly over HTTPS. The admin secret must never be distributed to MCP clients.
+Enter your `GATEWAY_PASSWORD` on `/connect`. Keep `PAIRING_SECRET` separate for internal authentication. The browser admin session lasts eight hours and is separate from client authorization. The phone receives its own random device credential directly over HTTPS. The admin secret must never be distributed to MCP clients.
 
 ## Authentication and session lifetime
 
@@ -171,7 +174,7 @@ cd vesper-gateway
 ./gradlew test installDist
 ```
 
-Set `PAIRING_SECRET` before running `./gradlew run`. Check `http://localhost:8080/health` for process health. Keep vendored protocol models and OAuth page styles synchronized with the Android app.
+Set `PAIRING_SECRET` and `GATEWAY_PASSWORD` before running `./gradlew run`. Check `http://localhost:8080/health` for process health. Keep vendored protocol models and OAuth page styles synchronized with the Android app.
 
 ## Troubleshooting
 

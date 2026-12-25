@@ -7,5 +7,7 @@ services:
     envVars:
       - key: PAIRING_SECRET
         sync: false
-      - key: VESPER_ANDROID_CERT_SHA256
+      - key: GATEWAY_PASSWORD
         sync: false
+      - key: VESPER_ANDROID_CERT_SHA256
+        value: "B3:52:DE:3D:6B:D5:03:37:38:34:7E:35:B4:BB:54:CA:CE:82:E3:A4:46:5F:E2:69:50:36:EC:E1:49:F9:29:C9"

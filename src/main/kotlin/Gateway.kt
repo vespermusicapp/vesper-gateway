@@ -95,7 +95,8 @@ private class Tunnel {
     }
 }
 
-fun gateway(secret: String): Javalin {
+fun gateway(secret: String, gatewayPassword: String? = null): Javalin {
+    require(gatewayPassword == null || (gatewayPassword.length in 16..512 && gatewayPassword.isNotBlank() && gatewayPassword != secret)) { "GATEWAY_PASSWORD must be distinct and 16–512 characters" }
     require(secret.matches(Regex("[0-9a-f]{64}")))
     val expected = "Bearer $secret".toByteArray()
     val tunnel = Tunnel()
@@ -109,8 +110,8 @@ fun gateway(secret: String): Javalin {
     val app = Javalin.create { it.http.maxRequestSize = 32768L }
     app.events { it.serverStopping { heartbeat.shutdownNow() } }
     app.get("/health") { it.result("ok") }
-    val enrollment = DeviceEnrollment(System.getenv("VESPER_ENROLLMENT_FILE")?.let { java.nio.file.Path.of(it) })
-    installBrowserPairingRoutes(app, secret, enrollment)
+    val enrollment = DeviceEnrollment(System.getenv("VESPER_ENROLLMENT_FILE")?.takeIf { it.isNotBlank() }?.let { java.nio.file.Path.of(it) })
+    installBrowserPairingRoutes(app, secret, enrollment, gatewayPassword)
     app.ws("/device") { ws ->
         ws.onConnect { socket ->
             if (MessageDigest.isEqual(expected, socket.header("Authorization").orEmpty().toByteArray()) ||
@@ -169,7 +170,8 @@ fun gateway(secret: String): Javalin {
 }
 
 fun main() {
-    gateway(System.getenv("PAIRING_SECRET") ?: error("Set PAIRING_SECRET"))
+    gateway(System.getenv("PAIRING_SECRET") ?: error("Set PAIRING_SECRET"),
+        System.getenv("GATEWAY_PASSWORD") ?: error("Set GATEWAY_PASSWORD"))
         .start(System.getenv("PORT")?.toInt() ?: 8080)
 }
 

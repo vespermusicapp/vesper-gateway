@@ -178,8 +178,14 @@ internal class DeviceEnrollment(private val identityFile: java.nio.file.Path? = 
             credential?.let { same("Bearer $it", header.orEmpty()) } == true
 }
 
-internal fun installBrowserPairingRoutes(app: Javalin, secret: String, enrollment: DeviceEnrollment) {
+internal fun installBrowserPairingRoutes(app: Javalin, secret: String, enrollment: DeviceEnrollment, gatewayPassword: String? = null) {
     val admin = BrowserAdminSession()
+    val loginAttempts = java.util.ArrayDeque<Long>()
+    fun allowLogin(): Boolean = synchronized(loginAttempts) {
+        val now = System.nanoTime()
+        while (loginAttempts.isNotEmpty() && now - loginAttempts.first > TimeUnit.MINUTES.toNanos(1)) loginAttempts.removeFirst()
+        if (loginAttempts.size >= 10) false else { loginAttempts.addLast(now); true }
+    }
     val tickets = PairingTickets(ownerActive = admin::valid)
     val deviceChallenges = object {
         private val entries = mutableMapOf<String, Long>()
@@ -220,7 +226,8 @@ internal fun installBrowserPairingRoutes(app: Javalin, secret: String, enrollmen
     }
     app.get("/.well-known/assetlinks.json") { ctx ->
         ctx.pairingHeaders()
-        val fingerprints = System.getenv("VESPER_ANDROID_CERT_SHA256").orEmpty().split(',')
+        val fingerprints = (System.getenv("VESPER_ANDROID_CERT_SHA256")?.takeIf { it.isNotBlank() }
+            ?: "B3:52:DE:3D:6B:D5:03:37:38:34:7E:35:B4:BB:54:CA:CE:82:E3:A4:46:5F:E2:69:50:36:EC:E1:49:F9:29:C9").split(',')
             .map { it.replace(":", "").trim().uppercase() }
             .filter { it.matches(Regex("[A-F0-9]{64}")) }
             .map { it.chunked(2).joinToString(":") }.distinct()
@@ -240,7 +247,8 @@ internal fun installBrowserPairingRoutes(app: Javalin, secret: String, enrollmen
         ctx.pairingHeaders()
         if (!ctx.browserOrigin()) { ctx.status(403); return@post }
         val body = ctx.fields("code") ?: run { ctx.status(400); return@post }
-        if (!adminCodeMatches(body.getString("code"), secret)) { ctx.status(401); return@post }
+        if (!allowLogin()) { ctx.status(429); ctx.header("Retry-After", "60"); return@post }
+        if (!(gatewayPassword?.let { same(body.getString("code"), it) } ?: adminCodeMatches(body.getString("code"), secret))) { ctx.status(401); return@post }
         ctx.adminCookie(admin.issue(), ADMIN_SESSION_SECONDS)
         ctx.adminResult(true)
     }

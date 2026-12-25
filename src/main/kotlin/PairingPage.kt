@@ -14,9 +14,9 @@ internal val pairingPage = """
   <h1>Connect your phone</h1>
   <p>Only the gateway administrator can connect their Vesper device.</p>
   <div id="login" hidden>
-    <label for="admin-code">Admin access code</label>
-    <input id="admin-code" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Enter Admin code">
-    <button id="sign-in">Sign in as admin</button>
+    <label for="admin-code">Gateway password</label>
+    <input id="admin-code" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="Enter gateway password">
+    <button id="sign-in">Connect securely</button>
   </div>
   <div id="admin" hidden>
     <button id="start">Connect Vesper</button>
@@ -37,7 +37,7 @@ internal val pairingPage = """
     <output class="identity" id="identity"></output>
     <p>Vesper is connected. Each MCP client still needs separate authorization.</p>
   </section>
-  <p class="hint">Sign in using the private Admin code for this gateway. On your phone, finish MCP setup in Vesper before connecting. The phone does not need an access code.</p>
+  <p class="hint">Sign in using the private gateway password for this gateway. On your phone, finish MCP setup in Vesper before connecting. The phone does not need an access code.</p>
 </main>
 </body>
 </html>
@@ -83,19 +83,19 @@ function showAdmin(signedIn, message) {
 async function session() {
   try {
     const result = await post("/connect/session", {});
-    showAdmin(result.authenticated, result.authenticated ? "Ready to connect." : "Admin sign-in required.");
+    showAdmin(result.authenticated, result.authenticated ? "Ready to connect." : "Enter your gateway password.");
   } catch (_) { showAdmin(false, "Unable to check session. Try signing in."); }
 }
 async function signIn() {
-  const code = ui("admin-code").value.trim();
+  const code = ui("admin-code").value;
   ui("admin-code").value = "";
-  if (!code) { status("Enter the Admin access code."); return; }
+  if (!code) { status("Enter the Gateway password."); return; }
   ui("sign-in").disabled = true;
-  status("Checking Admin code…");
+  status("Checking gateway password…");
   try {
     await post("/connect/login", {code});
     showAdmin(true, "Ready to connect.");
-  } catch (error) { status(error.status === 401 ? "Invalid Admin code." : "Sign-in unavailable. Try again."); }
+  } catch (error) { status(error.status === 401 ? "Invalid gateway password." : error.status === 429 ? "Too many attempts. Try again in a minute." : "Sign-in unavailable. Try again."); }
   finally { ui("sign-in").disabled = false; }
 }
 ui("sign-in").addEventListener("click", signIn);
